@@ -79,8 +79,9 @@ class FetchCliTests(unittest.TestCase):
         self.assertEqual(rc, 0, msg=err)
         self.assertIn("CliOverride", out)
 
-        frames = [f for f in out.split("\x1b[H") if f]
+        frames = out.split("\x1b[H")[1:]
         self.assertEqual(len(frames), 2, "Expected 2 rendered frames")
+        frames[-1] = frames[-1].removesuffix("\x1b[?1002l\x1b[?1006l\x1b[?25h")
         self.assertEqual(frames[0].count("\n"), 22, "--height 22 must override config height=60")
         self.assertEqual(frames[0], frames[1], "--speed 0 must override config speed=5.0")
 
