@@ -1,4 +1,4 @@
-#include "common.h"
+#include "src/core/common.h"
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -105,6 +105,106 @@ void sanitize_text(char *text) {
 int append_escape_digit(int number, char digit) {
   int value = digit - '0';
   return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
+}
+
+platform_input_event_t parse_sgr_input_chunk(sgr_mouse_state_t *state,
+                                             const char *buf, size_t len,
+                                             platform_mouse_event_t *mouse_event,
+                                             size_t *consumed) {
+  if (consumed) *consumed = 0;
+  if (!state || !buf || len == 0) return INPUT_NONE;
+
+  /* Any non-escape character is treated as an exit keypress */
+  if (buf[0] != '\033') {
+    if (consumed) *consumed = 1;
+    return INPUT_EXIT_KEY;
+  }
+
+  /* Must have at least "\033[<" (3 bytes) to be an SGR mouse sequence */
+  if (len < 3) {
+    return INPUT_NONE; /* Incomplete sequence */
+  }
+
+  if (buf[1] == '[' && buf[2] == '<') {
+    size_t j = 3;
+    int btn = 0, mx = 0, my = 0;
+
+    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
+      btn = append_escape_digit(btn, buf[j++]);
+    }
+    if (j >= len) return INPUT_NONE;
+    if (buf[j] == ';') j++;
+
+    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
+      mx = append_escape_digit(mx, buf[j++]);
+    }
+    if (j >= len) return INPUT_NONE;
+    if (buf[j] == ';') j++;
+
+    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
+      my = append_escape_digit(my, buf[j++]);
+    }
+    if (j >= len) return INPUT_NONE;
+
+    char trail = buf[j++];
+    if (trail != 'M' && trail != 'm') {
+      if (consumed) *consumed = j;
+      return INPUT_NONE;
+    }
+
+    if (consumed) *consumed = j;
+
+    if (btn == 0 && trail == 'M') {
+      state->dragging = 1;
+      state->last_x = mx;
+      state->last_y = my;
+      if (mouse_event) {
+        mouse_event->btn = 0;
+        mouse_event->x = mx;
+        mouse_event->y = my;
+        mouse_event->dx = 0;
+        mouse_event->dy = 0;
+      }
+      return INPUT_NONE;
+    } else if (btn == 32 && trail == 'M' && state->dragging) {
+      int dx = mx - state->last_x;
+      int dy = my - state->last_y;
+      state->last_x = mx;
+      state->last_y = my;
+      if (mouse_event) {
+        mouse_event->btn = 32;
+        mouse_event->x = mx;
+        mouse_event->y = my;
+        mouse_event->dx = dx;
+        mouse_event->dy = dy;
+      }
+      return INPUT_MOUSE_DRAG;
+    } else if (btn == 0 && trail == 'm') {
+      state->dragging = 0;
+      if (mouse_event) {
+        mouse_event->btn = 0;
+        mouse_event->x = mx;
+        mouse_event->y = my;
+        mouse_event->dx = 0;
+        mouse_event->dy = 0;
+      }
+      return INPUT_MOUSE_UP;
+    }
+    return INPUT_NONE;
+  }
+
+  /* Unrecognized escape sequence - skip past terminal letter */
+  size_t i = 1;
+  if (len > 1 && buf[1] == '[') {
+    i = 2;
+    while (i < len && (buf[i] < 0x40 || buf[i] > 0x7E)) i++;
+    if (i < len) i++;
+  } else {
+    while (i < len && buf[i] < 0x40) i++;
+    if (i < len) i++;
+  }
+  if (consumed) *consumed = i;
+  return INPUT_NONE;
 }
 
 void strip_inline_hint(char *val) {

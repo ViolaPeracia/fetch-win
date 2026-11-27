@@ -176,6 +176,7 @@ if(BUILD_TESTING)
     ${LOGO_SRCS}
   )
   target_include_directories(test_phase2 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(test_phase2 PRIVATE FETCH_NO_PLATFORM)
   target_link_libraries(test_phase2 PRIVATE ${MATH_LIBRARY})
   fetch_apply_warnings(test_phase2)
   add_test(NAME phase2 COMMAND test_phase2)
@@ -183,6 +184,7 @@ if(BUILD_TESTING)
   # Target: test_phase3 (POSIX Platform abstraction unit tests)
   add_executable(test_phase3
     tests/test_phase3.c
+    ${CORE_SRCS}
     "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/platform_posix.c"
   )
   target_include_directories(test_phase3 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -199,13 +201,14 @@ if(BUILD_TESTING)
     # Target: test_phase4 (Windows terminal abstraction unit tests)
     add_executable(test_phase4
       tests/test_phase4.c
+      ${CORE_SRCS}
       "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/platform_win.c"
     )
     target_include_directories(test_phase4 PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/include"
     )
-    target_compile_definitions(test_phase4 PRIVATE FETCH_TESTING)
+    target_compile_definitions(test_phase4 PRIVATE FETCH_TESTING FETCH_NO_LOGO)
     target_link_libraries(test_phase4 PRIVATE ${PLATFORM_LIBS} ${MATH_LIBRARY})
     fetch_apply_warnings(test_phase4)
     add_test(NAME phase4 COMMAND test_phase4)
@@ -213,13 +216,14 @@ if(BUILD_TESTING)
     # Target: test_phase5 (Windows system information unit tests)
     add_executable(test_phase5
       tests/test_phase5.c
+      ${CORE_SRCS}
       "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/platform_win.c"
     )
     target_include_directories(test_phase5 PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/include"
     )
-    target_compile_definitions(test_phase5 PRIVATE FETCH_TESTING)
+    target_compile_definitions(test_phase5 PRIVATE FETCH_TESTING FETCH_NO_LOGO)
     target_link_libraries(test_phase5 PRIVATE ${PLATFORM_LIBS} ${MATH_LIBRARY})
     fetch_apply_warnings(test_phase5)
     add_test(NAME phase5 COMMAND test_phase5)
@@ -245,13 +249,14 @@ if(BUILD_TESTING)
     # Target: smoke_win (Native Windows console & lifecycle smoke suite)
     add_executable(smoke_win
       tests/smoke_win.c
+      ${CORE_SRCS}
       "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/platform_win.c"
     )
     target_include_directories(smoke_win PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/include"
     )
-    target_compile_definitions(smoke_win PRIVATE FETCH_TESTING)
+    target_compile_definitions(smoke_win PRIVATE FETCH_TESTING FETCH_NO_LOGO)
     target_link_libraries(smoke_win PRIVATE ${PLATFORM_LIBS} ${MATH_LIBRARY})
     fetch_apply_warnings(smoke_win)
   endif()
@@ -261,6 +266,13 @@ if(BUILD_TESTING)
   add_test(NAME cli_version COMMAND fetch --version)
   add_test(NAME cli_frames COMMAND fetch --frames 5)
   add_test(NAME cli_no_info_frames COMMAND fetch --no-info --frames 1)
+
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME cli_e2e
+      COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py" "$<TARGET_FILE:fetch>"
+    )
+  endif()
 
   # Custom target: smoke (mirrors `make smoke` plus CLI verification)
   if(WIN32)

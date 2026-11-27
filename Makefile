@@ -37,7 +37,7 @@ ifeq ($(UNAME_S),Darwin)
   LDLIBS += -framework IOKit -framework CoreFoundation
 endif
 ifeq ($(OS),Windows_NT)
-  LDLIBS += -lws2_32 -ldxgi -liphlpapi -lversion
+  LDLIBS += -lws2_32 -ldxgi -liphlpapi
   CFLAGS += -I tests/include
 endif
 
@@ -88,23 +88,23 @@ test_phase1$(EXE_EXT): tests/test_phase1.c src/core/common.c src/renderer/render
 	$(CC) $(CFLAGS) $(LDFLAGS) -I. tests/test_phase1.c src/core/common.c src/renderer/renderer.c -o $@ -lm
 
 test_phase2$(EXE_EXT): tests/test_phase2.c src/core/common.c src/renderer/renderer.c src/config/config.c src/logo/logo.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -I. tests/test_phase2.c src/core/common.c src/renderer/renderer.c src/config/config.c src/logo/logo.c -o $@ $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_NO_PLATFORM -I. tests/test_phase2.c src/core/common.c src/renderer/renderer.c src/config/config.c src/logo/logo.c -o $@ $(LDLIBS)
 
-test_phase3$(EXE_EXT): tests/test_phase3.c src/platform/platform_posix.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -I. tests/test_phase3.c src/platform/platform_posix.c -o $@ $(LDLIBS)
+test_phase3$(EXE_EXT): tests/test_phase3.c src/core/common.c src/platform/platform_posix.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -I. tests/test_phase3.c src/core/common.c src/platform/platform_posix.c -o $@ $(LDLIBS)
 
 ifeq ($(OS),Windows_NT)
-test_phase4$(EXE_EXT): tests/test_phase4.c src/platform/platform_win.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -I. tests/test_phase4.c src/platform/platform_win.c -o $@ $(LDLIBS)
+test_phase4$(EXE_EXT): tests/test_phase4.c src/core/common.c src/platform/platform_win.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -DFETCH_NO_LOGO -I. tests/test_phase4.c src/core/common.c src/platform/platform_win.c -o $@ $(LDLIBS)
 
-test_phase5$(EXE_EXT): tests/test_phase5.c src/platform/platform_win.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -I. tests/test_phase5.c src/platform/platform_win.c -o $@ $(LDLIBS)
+test_phase5$(EXE_EXT): tests/test_phase5.c src/core/common.c src/platform/platform_win.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -DFETCH_NO_LOGO -I. tests/test_phase5.c src/core/common.c src/platform/platform_win.c -o $@ $(LDLIBS)
 
 test_phase6$(EXE_EXT): tests/test_phase6.c src/core/common.c src/renderer/renderer.c src/config/config.c src/logo/logo.c $(PLATFORM_SRC)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -I. -I tests/include tests/test_phase6.c src/core/common.c src/renderer/renderer.c src/config/config.c src/logo/logo.c $(PLATFORM_SRC) -o $@ $(LDLIBS)
 
-smoke_win$(EXE_EXT): tests/smoke_win.c src/platform/platform_win.c
-	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -I. tests/smoke_win.c src/platform/platform_win.c -o $@ $(LDLIBS)
+smoke_win$(EXE_EXT): tests/smoke_win.c src/core/common.c src/platform/platform_win.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -DFETCH_TESTING -DFETCH_NO_LOGO -I. tests/smoke_win.c src/core/common.c src/platform/platform_win.c -o $@ $(LDLIBS)
 endif
 
 .PHONY: install clean test smoke

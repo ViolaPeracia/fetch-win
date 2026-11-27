@@ -8,17 +8,7 @@
 #include "src/core/common.h"
 #include "src/renderer/renderer.h"
 
-// Globals required by backward-compatible build_points() bridge
-int logo_rows = 0;
-int logo_cols = 0;
-int logo_has_ansi = 0;
-int logo_cell_counts[MAX_LOGO_ROWS];
-char logo_cells[MAX_LOGO_ROWS][MAX_LOGO_COLS][5];
-int logo_cell_color[MAX_LOGO_ROWS][MAX_LOGO_COLS];
-float size_scale = 1.0f;
-float config_depth = 1.0f;
-int depth_user_set = 0;
-int config_solid_edges = 0;
+// Required by clear_buf() in renderer.c
 int render_height = 36;
 
 static int tests_run = 0;
@@ -417,6 +407,54 @@ static void test_renderer_math_and_pipeline(void) {
         }
         TEST_ASSERT(finite_ok == 1, "Minimal logo points and normals are all finite");
     }
+
+    // 8. renderer_build_points must NOT mutate *cfg->config_depth when depth_user_set == 0
+    memset(flat_cells, 0, sizeof(flat_cells));
+    for (int r = 0; r < 5; r++) {
+        flat_counts[r] = 5;
+        for (int c = 0; c < 5; c++) {
+            memcpy(flat_cells[r][c], "@", 2);
+        }
+    }
+    renderer_logo_t immut_logo = {
+        .rows = 5,
+        .cols = 5,
+        .has_ansi = 0,
+        .cell_counts = flat_counts,
+        .cells = (const char (*)[MAX_LOGO_COLS][5])flat_cells,
+        .cell_color = (const int (*)[MAX_LOGO_COLS])flat_colors
+    };
+    float immut_depth = 1.0f;
+    const renderer_config_t immut_cfg = {
+        .size_scale = 1.0f,
+        .config_depth = &immut_depth,
+        .depth_user_set = 0,
+        .solid_edges = 0
+    };
+    renderer_build_points(&immut_logo, &immut_cfg);
+    TEST_ASSERT(fabsf(immut_depth - 1.0f) < 1e-6f,
+                "renderer_build_points does not mutate config_depth on first call");
+    int first_count = POINT_COUNT;
+    float *pz_snapshot = (float *)malloc((size_t)first_count * sizeof(float));
+    TEST_ASSERT(pz_snapshot != NULL && first_count > 0, "Captured first PZ snapshot");
+    if (pz_snapshot) {
+        memcpy(pz_snapshot, PZ, (size_t)first_count * sizeof(float));
+    }
+
+    renderer_build_points(&immut_logo, &immut_cfg);
+    TEST_ASSERT(fabsf(immut_depth - 1.0f) < 1e-6f,
+                "renderer_build_points does not mutate config_depth on second call");
+    TEST_ASSERT(POINT_COUNT == first_count,
+                "Repeated renderer_build_points with depth_user_set=0 yields same POINT_COUNT");
+    int pz_equal = (pz_snapshot != NULL && POINT_COUNT == first_count);
+    for (int i = 0; pz_equal && i < first_count; i++) {
+        if (fabsf(PZ[i] - pz_snapshot[i]) > 1e-6f) {
+            pz_equal = 0;
+        }
+    }
+    TEST_ASSERT(pz_equal == 1,
+                "Repeated renderer_build_points with depth_user_set=0 yields identical PZ values");
+    free(pz_snapshot);
 }
 
 // -------------------------------------------------------------

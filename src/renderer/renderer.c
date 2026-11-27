@@ -255,7 +255,7 @@ const char *cell_glyph(int row, int col, int smax, int *color_out) {
   return shading_chars[ci];
 }
 
-void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg) {
+void renderer_build_points(const renderer_logo_t *logo, const renderer_config_t *cfg) {
   const float sx = 0.07f;
   const float sy = 0.14f;
   const float cx = (logo->cols - 1) * 0.5f;
@@ -285,6 +285,7 @@ void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg) 
 
   // Auto-scale depth when user hasn't set it explicitly.
   // Logos with low height variance look flat — boost depth to compensate.
+  float depth = cfg->config_depth ? *cfg->config_depth : 1.0f;
   if (!cfg->depth_user_set) {
     float sum = 0, sum2 = 0;
     int n = 0;
@@ -301,12 +302,12 @@ void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg) 
       float stddev = sqrtf(variance > 0 ? variance : 0);
       if (stddev < 0.25f) {
         float boost = 1.0f + 2.0f * (0.25f - stddev) / 0.25f;
-        *cfg->config_depth *= boost;
+        depth *= boost;
       }
     }
   }
 
-  const float zmax = 0.18f * (*cfg->config_depth);
+  const float zmax = 0.18f * depth;
 
   for (int r = 0; r < logo->rows; r++) {
     for (int c = 0; c < logo->cols; c++) {
@@ -459,24 +460,6 @@ void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg) 
   free(gnx);
   free(gny);
   free(gnz);
-}
-
-void build_points(void) {
-  renderer_logo_t logo = {
-    .rows = logo_rows,
-    .cols = logo_cols,
-    .has_ansi = logo_has_ansi,
-    .cell_counts = logo_cell_counts,
-    .cells = (const char (*)[MAX_LOGO_COLS][5])logo_cells,
-    .cell_color = (const int (*)[MAX_LOGO_COLS])logo_cell_color
-  };
-  renderer_config_t cfg = {
-    .size_scale = size_scale,
-    .config_depth = &config_depth,
-    .depth_user_set = depth_user_set,
-    .solid_edges = config_solid_edges
-  };
-  renderer_build_points(&logo, &cfg);
 }
 
 void render_compute_half_vector(float lx, float ly, float lz,

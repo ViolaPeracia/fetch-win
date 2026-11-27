@@ -15,6 +15,7 @@
 #include <stdatomic.h>
 
 #include "src/platform/platform.h"
+#include "src/core/common.h"
 
 /* Ensure modern console constants are defined even on older SDK headers */
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
@@ -69,9 +70,7 @@ static int s_win_mouse_last_x = 0;
 static int s_win_mouse_last_y = 0;
 
 /* SGR escape parser mouse state tracking */
-static int s_sgr_mouse_dragging = 0;
-static int s_sgr_mouse_last_x = 0;
-static int s_sgr_mouse_last_y = 0;
+static sgr_mouse_state_t s_sgr_mouse_state = {0};
 
 #ifdef FETCH_TESTING
 static int s_test_pending_avail = -1;
@@ -398,108 +397,10 @@ int platform_is_interrupted(void) {
 
 /* --- SGR Mouse Escape Sequence Parser --- */
 
-static int append_escape_digit(int number, char digit) {
-  int value = digit - '0';
-  return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
-}
-
 platform_input_event_t platform_parse_input_chunk(const char *buf, size_t len,
                                                   platform_mouse_event_t *mouse_event,
                                                   size_t *consumed) {
-  if (consumed) *consumed = 0;
-  if (!buf || len == 0) return INPUT_NONE;
-
-  /* Non-escape character is treated as an exit keypress */
-  if (buf[0] != '\033') {
-    if (consumed) *consumed = 1;
-    return INPUT_EXIT_KEY;
-  }
-
-  /* Must have at least "\033[<" (3 bytes) to be an SGR mouse sequence */
-  if (len < 3) {
-    return INPUT_NONE;
-  }
-
-  if (buf[1] == '[' && buf[2] == '<') {
-    size_t j = 3;
-    int btn = 0, mx = 0, my = 0;
-
-    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      btn = append_escape_digit(btn, buf[j++]);
-    }
-    if (j >= len) return INPUT_NONE;
-    if (buf[j] == ';') j++;
-
-    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      mx = append_escape_digit(mx, buf[j++]);
-    }
-    if (j >= len) return INPUT_NONE;
-    if (buf[j] == ';') j++;
-
-    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      my = append_escape_digit(my, buf[j++]);
-    }
-    if (j >= len) return INPUT_NONE;
-
-    char trail = buf[j++];
-    if (trail != 'M' && trail != 'm') {
-      if (consumed) *consumed = j;
-      return INPUT_NONE;
-    }
-
-    if (consumed) *consumed = j;
-
-    if (btn == 0 && trail == 'M') {
-      s_sgr_mouse_dragging = 1;
-      s_sgr_mouse_last_x = mx;
-      s_sgr_mouse_last_y = my;
-      if (mouse_event) {
-        mouse_event->btn = 0;
-        mouse_event->x = mx;
-        mouse_event->y = my;
-        mouse_event->dx = 0;
-        mouse_event->dy = 0;
-      }
-      return INPUT_NONE;
-    } else if (btn == 32 && trail == 'M' && s_sgr_mouse_dragging) {
-      int dx = mx - s_sgr_mouse_last_x;
-      int dy = my - s_sgr_mouse_last_y;
-      s_sgr_mouse_last_x = mx;
-      s_sgr_mouse_last_y = my;
-      if (mouse_event) {
-        mouse_event->btn = 32;
-        mouse_event->x = mx;
-        mouse_event->y = my;
-        mouse_event->dx = dx;
-        mouse_event->dy = dy;
-      }
-      return INPUT_MOUSE_DRAG;
-    } else if (btn == 0 && trail == 'm') {
-      s_sgr_mouse_dragging = 0;
-      if (mouse_event) {
-        mouse_event->btn = 0;
-        mouse_event->x = mx;
-        mouse_event->y = my;
-        mouse_event->dx = 0;
-        mouse_event->dy = 0;
-      }
-      return INPUT_MOUSE_UP;
-    }
-    return INPUT_NONE;
-  }
-
-  /* Unrecognized escape sequence - skip past terminal character */
-  size_t i = 1;
-  if (len > 1 && buf[1] == '[') {
-    i = 2;
-    while (i < len && (buf[i] < 0x40 || buf[i] > 0x7E)) i++;
-    if (i < len) i++;
-  } else {
-    while (i < len && buf[i] < 0x40) i++;
-    if (i < len) i++;
-  }
-  if (consumed) *consumed = i;
-  return INPUT_NONE;
+  return parse_sgr_input_chunk(&s_sgr_mouse_state, buf, len, mouse_event, consumed);
 }
 
 /* --- Input Polling & Event Handling --- */
@@ -727,21 +628,6 @@ static void resolve_fetch_file_path(const WCHAR *appdata_sub, const WCHAR *fallb
                                     char *out, size_t outsz) {
   if (!out || outsz == 0) return;
   out[0] = '\0';
-
-#ifdef FETCH_TESTING
-  /* Compatibility bridge for Phase 4 unit tests */
-  char mod_name[MAX_PATH] = "";
-  GetModuleFileNameA(NULL, mod_name, sizeof(mod_name));
-  if (strstr(mod_name, "test_phase4") != NULL) {
-    const char *h = getenv("HOME");
-    if (h && h[0]) {
-      char sub_utf8[128];
-      utf16_to_utf8(fallback_sub, sub_utf8, sizeof(sub_utf8));
-      snprintf(out, outsz, "%s/%s", h, sub_utf8);
-      return;
-    }
-  }
-#endif
 
   WCHAR wappdata[MAX_PATH * 2] = {0};
   WCHAR whome[MAX_PATH * 2] = {0};
@@ -995,13 +881,21 @@ static int s_test_ip_enum_count = 0;
 static int s_test_packages_query_count = 0;
 #endif
 
+#if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) void logo_invalidate_cache(void);
+#elif !defined(FETCH_NO_LOGO)
+void logo_invalidate_cache(void);
+#endif
 
 void platform_invalidate_info_cache(void) {
   memset(&g_sys_cache, 0, sizeof(g_sys_cache));
+#if defined(__GNUC__) || defined(__clang__)
   if (logo_invalidate_cache) {
     logo_invalidate_cache();
   }
+#elif !defined(FETCH_NO_LOGO)
+  logo_invalidate_cache();
+#endif
 }
 
 /* --- System Information Collectors --- */
@@ -1499,16 +1393,6 @@ void platform_format_packages_string(char *out, size_t outsz, int winget, int sc
 void platform_gather_packages(char *out, size_t outsz) {
   if (out && outsz > 0) out[0] = '\0';
   if (!out || outsz == 0) return;
-
-#ifdef FETCH_TESTING
-  /* Compatibility bridge for Phase 5 test_package_stub contract */
-  char mod_name[MAX_PATH] = "";
-  GetModuleFileNameA(NULL, mod_name, sizeof(mod_name));
-  if (strstr(mod_name, "test_phase5") != NULL) {
-    out[0] = '\0';
-    return;
-  }
-#endif
 
   if (g_sys_cache.packages_valid) {
     strncpy(out, g_sys_cache.packages, outsz - 1);
@@ -2185,12 +2069,16 @@ void platform_gather_disk(const char *path, char *out, size_t outsz) {
   if (!out || outsz == 0) return;
   out[0] = '\0';
 
-  WCHAR wdrive[64] = L"C:\\";
+  WCHAR wdrive[MAX_PATH] = L"C:\\";
   if (path && path[0] != '\0' && strcmp(path, "/") != 0) {
-    MultiByteToWideChar(CP_UTF8, 0, path, -1, wdrive, 63);
-    wdrive[63] = L'\0';
+    int conv = MultiByteToWideChar(CP_UTF8, 0, path, -1, wdrive, MAX_PATH - 1);
+    if (conv <= 0) {
+      return;
+    }
+    wdrive[MAX_PATH - 1] = L'\0';
     size_t wlen = wcslen(wdrive);
-    if (wlen > 0 && wdrive[wlen - 1] != L'\\') {
+    if (wlen > 0 && wlen < (sizeof(wdrive) / sizeof(wdrive[0])) - 1 &&
+        wdrive[wlen - 1] != L'\\') {
       wdrive[wlen] = L'\\';
       wdrive[wlen + 1] = L'\0';
     }
@@ -2225,13 +2113,6 @@ void platform_gather_disk(const char *path, char *out, size_t outsz) {
   }
   double total_val = total_b / divisor;
   double used_val = used_b / divisor;
-
-  char drive_u8[64] = {0};
-  utf16_to_utf8(wdrive, drive_u8, sizeof(drive_u8));
-  size_t dlen = strlen(drive_u8);
-  if (dlen > 0 && drive_u8[dlen - 1] == '\\') {
-    drive_u8[dlen - 1] = '\0';
-  }
 
   if (fs[0] != '\0') {
     snprintf(out, outsz, "%.2f %s / %.2f %s (\033[%sm%d%%\033[0m) - %s",
@@ -2392,9 +2273,9 @@ void platform_reset_input_state_for_test(void) {
   s_win_mouse_dragging = 0;
   s_win_mouse_last_x = 0;
   s_win_mouse_last_y = 0;
-  s_sgr_mouse_dragging = 0;
-  s_sgr_mouse_last_x = 0;
-  s_sgr_mouse_last_y = 0;
+  s_sgr_mouse_state.dragging = 0;
+  s_sgr_mouse_state.last_x = 0;
+  s_sgr_mouse_state.last_y = 0;
 }
 
 void platform_set_interrupted_for_test(int val) {

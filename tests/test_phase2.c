@@ -267,10 +267,10 @@ static void test_config_line_parsing(void) {
 }
 
 // -------------------------------------------------------------
-// Test Suite 3: Config File Deserialization & Global Sync
+// Test Suite 3: Config File Deserialization & g_config Direct Use
 // -------------------------------------------------------------
-static void test_config_file_and_globals_sync(void) {
-    TEST_SECTION("Unit Tests: Config File Deserialization & Global Sync");
+static void test_config_file_and_g_config(void) {
+    TEST_SECTION("Unit Tests: Config File Deserialization & g_config");
 
     const char *cfg_text =
         "# Temporary Modular Config\n"
@@ -304,20 +304,14 @@ static void test_config_file_and_globals_sync(void) {
     int missing = config_load_file(&cfg, "non_existent_file_xyz_123.cfg");
     TEST_ASSERT(missing == 0, "Missing file returns 0 without crashing");
 
-    // Test sync to and from globals
-    config_sync_to_globals(&cfg);
-    TEST_ASSERT(field_count == 3, "Globals field_count synced");
-    TEST_ASSERT(field_order[0] == F_HOST, "Globals field_order[0] synced");
-    TEST_ASSERT(strcmp(label_color, "34") == 0, "Globals label_color synced");
-    TEST_ASSERT(config_box == 1, "Globals config_box synced");
-
-    // Mutate global and sync back
-    field_count = 1;
-    field_order[0] = F_DISK;
-    strcpy(label_color, "31");
-    config_sync_from_globals(&cfg);
-    TEST_ASSERT(cfg.field_count == 1 && cfg.field_order[0] == F_DISK, "Sync from globals updates struct");
-    TEST_ASSERT(strcmp(cfg.label_color, "31") == 0, "Sync from globals updates label_color");
+    // Test direct g_config initialization & loading
+    config_init_defaults(&g_config);
+    loaded = config_load_file(&g_config, "test_phase2_config.tmp");
+    TEST_ASSERT(loaded == 1, "config_load_file populates g_config directly");
+    TEST_ASSERT(g_config.field_count == 3, "g_config.field_count is 3");
+    TEST_ASSERT(g_config.field_order[0] == F_HOST, "g_config.field_order[0] is HOST");
+    TEST_ASSERT(strcmp(g_config.label_color, "34") == 0, "g_config.label_color is 34");
+    TEST_ASSERT(g_config.config_box == 1, "g_config.config_box is 1");
 
     remove("test_phase2_config.tmp");
 }
@@ -340,11 +334,11 @@ static void test_logo_default_loading(void) {
     TEST_ASSERT(logo.cell_counts[0] > 0, "Cell counts for row 0 populated");
     TEST_ASSERT(logo.has_ansi == 0, "Default ASCII logo contains no embedded ANSI escapes");
 
-    // Test global bridge
-    load_default_logo();
-    TEST_ASSERT(logo_rows == 18, "Compatibility logo_rows matches default");
-    process_logo();
-    TEST_ASSERT(logo_cols > 25, "Compatibility logo_cols matches default");
+    // Test direct g_logo usage
+    logo_load_default(&g_logo);
+    TEST_ASSERT(g_logo.rows == 18, "g_logo.rows matches default");
+    logo_process(&g_logo);
+    TEST_ASSERT(g_logo.cols > 25, "g_logo.cols matches default");
 }
 
 // -------------------------------------------------------------
@@ -590,27 +584,7 @@ static void test_separators_and_custom_fields(void) {
     TEST_ASSERT(cfg.custom_count == MAX_CUSTOM, "Custom count remains 16");
     TEST_ASSERT(cfg.field_count == fields_before, "Field count unchanged after rejection");
 
-    // 11. Globals synchronization: struct -> globals
-    config_sync_to_globals(&cfg);
-    TEST_ASSERT(field_count == cfg.field_count, "field_count synced to global");
-    TEST_ASSERT(custom_count == cfg.custom_count, "custom_count synced to global");
-    TEST_ASSERT(field_order[0] == cfg.field_order[0], "field_order[0] synced to global");
-    TEST_ASSERT(field_order[1] == cfg.field_order[1], "field_order[1] synced to global");
-    TEST_ASSERT(strcmp(custom_label[0], "Pronouns") == 0, "custom_label[0] synced to global");
-    TEST_ASSERT(strcmp(custom_value[0], "he/him") == 0, "custom_value[0] synced to global");
-
-    // 12. Globals synchronization: globals -> struct
-    fetch_config_t cfg2;
-    memset(&cfg2, 0, sizeof(cfg2));
-    config_sync_from_globals(&cfg2);
-    TEST_ASSERT(cfg2.field_count == field_count, "cfg2.field_count synced from global");
-    TEST_ASSERT(cfg2.custom_count == custom_count, "cfg2.custom_count synced from global");
-    TEST_ASSERT(cfg2.field_order[0] == field_order[0], "cfg2.field_order[0] synced from global");
-    TEST_ASSERT(cfg2.field_order[1] == field_order[1], "cfg2.field_order[1] synced from global");
-    TEST_ASSERT(strcmp(cfg2.custom_label[0], "Pronouns") == 0, "cfg2.custom_label[0] synced from global");
-    TEST_ASSERT(strcmp(cfg2.custom_value[0], "he/him") == 0, "cfg2.custom_value[0] synced from global");
-
-    // 13. custom_Test= strips OSC/control chars while preserving UTF-8 and SGR
+    // 11. custom_Test= strips OSC/control chars while preserving UTF-8 and SGR
     fetch_config_t cfg_san;
     config_init_defaults(&cfg_san);
     for (int i = 0; i < F_COUNT; i++) cfg_san.field_enabled[i] = 0;
@@ -637,7 +611,7 @@ int main(int argc, char **argv) {
 
     test_config_defaults_init();
     test_config_line_parsing();
-    test_config_file_and_globals_sync();
+    test_config_file_and_g_config();
     test_separators_and_custom_fields();
     test_logo_default_loading();
     test_custom_logo_file();

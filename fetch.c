@@ -128,8 +128,8 @@ static void add_info(const char *label, const char *fmt, ...) {
   va_end(ap);
 
   char line[MAX_LINE_LEN];
-  snprintf(line, sizeof(line), "\033[1;%sm%s\033[0m: %s", label_color, label,
-           val);
+  snprintf(line, sizeof(line), "\033[1;%sm%s\033[0m: %s", g_config.label_color,
+           label, val);
   sanitize_text(line);
 
   // Refresh tick: replace the field's line in place. Initial pass: always
@@ -163,7 +163,7 @@ static void add_info(const char *label, const char *fmt, ...) {
 // gather_*() calls, and shifts field_line[] so later live-refresh writes
 // (see add_info above) land on the right row.
 static void box_wrap_lines(void) {
-  int start = config_show_title ? 2 : 0; // 0 = title, 1 = separator underline
+  int start = g_config.config_show_title ? 2 : 0; // 0 = title, 1 = separator underline
   if (start >= fetch_line_count)
     return;
 
@@ -278,18 +278,18 @@ static void gather_title(void) {
 
   char line[MAX_LINE_LEN];
   snprintf(line, sizeof(line), "\033[1;%sm%s\033[0m@\033[1;%sm%s\033[0m",
-           label_color, user, label_color, host);
+           g_config.label_color, user, g_config.label_color, host);
   add_line(line);
 
   // separator
   int title_len = strlen(user) + 1 + strlen(host);
   char sep[MAX_LINE_LEN];
-  int sep_char_len = strlen(config_separator);
+  int sep_char_len = strlen(g_config.config_separator);
   if (sep_char_len == 0)
     sep_char_len = 1;
   int pos = 0;
   for (int i = 0; i < title_len && pos + sep_char_len < MAX_LINE_LEN; i++) {
-    memcpy(sep + pos, config_separator, sep_char_len);
+    memcpy(sep + pos, g_config.config_separator, sep_char_len);
     pos += sep_char_len;
   }
   sep[pos] = '\0';
@@ -1826,8 +1826,8 @@ static void gather_disk_one(const char *path) {
 
 static void gather_disk(void) {
   gather_disk_one("/");
-  for (int i = 0; i < extra_disk_count; i++)
-    gather_disk_one(extra_disks[i]);
+  for (int i = 0; i < g_config.extra_disk_count; i++)
+    gather_disk_one(g_config.extra_disks[i]);
 }
 
 static void gather_battery(void) {
@@ -2677,9 +2677,9 @@ static void apply_layout(int show_info) {
     rows--; // leave 1 row margin to prevent scroll-jitter
 
   // Ideal height: config/flag override > auto-fit to info lines > default
-  int ideal = (int)(36 * size_scale);
-  if (config_height > 0) {
-    ideal = config_height;
+  int ideal = (int)(36 * g_config.size_scale);
+  if (g_config.config_height > 0) {
+    ideal = g_config.config_height;
   } else if (show_info && fetch_line_count > 0) {
     int info_height = fetch_line_count + 2;
     if (ideal < info_height)
@@ -2767,7 +2767,7 @@ static void get_alignment_padding(int* vertical, int* horizontal) {
     }
   }
 
-  switch (config_v_alignment) {
+  switch (g_config.config_v_alignment) {
     default:
     case V_ALIGN_TOP:
       *vertical = 0;
@@ -2780,7 +2780,7 @@ static void get_alignment_padding(int* vertical, int* horizontal) {
       break;
   }
 
-  switch (config_h_alignment) {
+  switch (g_config.config_h_alignment) {
     default:
     case H_ALIGN_LEFT:
       *horizontal = 0;
@@ -2794,243 +2794,276 @@ static void get_alignment_padding(int* vertical, int* horizontal) {
   }
 }
 
-int main(int argc, char **argv) {
-  char distro[64] = "";
-  const char *logo_name = NULL;
-  int rotate_x = 1, rotate_y = 1;
-  float speed = 1.0f;
-  int show_info = 1;
-  int use_color = 1;
-  int max_frames = 0;
-  const char *shading = NULL;
-  const char *shading_mode = NULL;
-  int box_flag = 0;
-  int speed_set = 0, height_set = 0, size_set = 0, depth_set = 0;
-  int rotation_set = 0;
+static void build_points(void) {
+  renderer_logo_t rlogo = {
+    .rows = g_logo.rows,
+    .cols = g_logo.cols,
+    .has_ansi = g_logo.has_ansi,
+    .cell_counts = g_logo.cell_counts,
+    .cells = (const char (*)[MAX_LOGO_COLS][5])g_logo.cells,
+    .cell_color = (const int (*)[MAX_LOGO_COLS])g_logo.cell_color
+  };
+  renderer_config_t rcfg = {
+    .size_scale = g_config.size_scale,
+    .config_depth = &g_config.config_depth,
+    .depth_user_set = g_config.depth_user_set,
+    .solid_edges = g_config.config_solid_edges
+  };
+  renderer_build_points(&rlogo, &rcfg);
+}
+
+typedef struct {
+  const char *logo_name;
+  int rotate_x;
+  int rotate_y;
+  int rotation_set;
+  float speed;
+  int speed_set;
+  int show_info;
+  int use_color;
+  int max_frames;
+  const char *shading;
+  const char *shading_mode;
+  int box_flag;
+  int height;
+  int height_set;
+  float size_scale;
+  int size_set;
+  float depth;
+  int depth_set;
+} cli_opts_t;
+
+static void print_help(void) {
+  printf(
+      "Usage: fetch [options]\n\n"
+      "Options:\n"
+      "  -l, --logo <name>         Use a logo from fastfetch by name\n"
+      "                            Any logo fastfetch supports works, "
+      "e.g.:\n"
+      "                              gentoo, arch, nixos, debian, ubuntu,\n"
+      "                              fedora, void, alpine, opensuse, "
+      "manjaro,\n"
+      "                              proxmox, pop, linuxmint, "
+      "endeavouros...\n"
+      "                            Run 'fastfetch --list-logos' to see "
+      "all\n"
+      "  --rotate-x                Lock rotation to X axis only\n"
+      "  --rotate-y                Lock rotation to Y axis only\n"
+      "  -s, --speed <float>       Speed multiplier (default 1.0)\n"
+      "  --size <float>            Scale the logo (e.g. 2.0 for double "
+      "size)\n"
+      "  --depth <float>           Scale the 3D depth (default 1.0)\n"
+      "  --height <n>              Override render height in rows\n"
+      "  --no-info                 Just the logo, no system info\n"
+      "  --no-color                Disable logo coloring\n"
+      "  --frames <n>              Stop after n frames (default: run "
+      "forever)\n"
+      "  --infinite                Run forever (compatibility alias; now "
+      "default)\n"
+      "  --shading-mode <mode>     ascii (.,-~:;=!*#$@, the default), or "
+      "opt into\n"
+      "                            sub-cell blocks: sextants (2x3) or "
+      "blocks (2x2)\n"
+      "  --shading-chars <str>     Custom shading ramp, supports UTF-8\n"
+      "  --box                     Draw a border box around the info block\n"
+      "  -V, --version             Show version\n"
+      "  -h, --help                Show this help\n\n"
+      "Config: ~/.config/fetch/config\n"
+      "  List field names to show (in order), one per line.\n"
+      "  Comment out or remove fields to hide them.\n"
+      "  Available fields:\n"
+      "    os, host, kernel, uptime, packages, shell, display, wm,\n"
+      "    displaymanager, theme, icons, font, cursor, terminal, cpu,\n"
+      "    gpu, memory, swap, disk, ip, battery, powerprofile, locale,\n"
+      "    colors\n\n"
+      "  Separators and custom fields:\n"
+      "    ---                      Blank line separator\n"
+      "    custom_Label=value       Static field (e.g. custom_Pronouns=he/him)\n\n"
+      "  Extra disks:\n"
+      "    disk=/home               Show additional mount point\n"
+      "    disk=/data               (repeat for multiple mounts)\n\n"
+      "  Settings:\n"
+      "    label_color=<color>      Label color (red, green, yellow, "
+      "blue,\n"
+      "                             magenta, cyan, white, or ANSI number)\n"
+      "    separator=<char>         Title separator character\n"
+      "    shading_mode=<mode>      ascii (default), blocks or sextants\n"
+      "    shading=<str>            Shading ramp characters\n"
+      "    light=<dir>              Light direction (top-left, top-right, "
+      "top,\n"
+      "                             left, right, front, bottom-left, "
+      "bottom-right)\n"
+      "    spin=<axes>              Rotation axes (x, y, or xy)\n"
+      "    speed=<float>            Rotation speed\n"
+      "    size=<float>             Logo scale\n"
+      "    height=<n>               Render height in rows\n"
+      "    box=<0/1>                Draw a border box around the info block\n"
+      "    show_title=<0/1>         Show user@host title and separator "
+      "(default 1)\n"
+      "    solid_edges=<0/1>        Fill extruded side edges (default 0)\n\n"
+      "Logo: ~/.config/fetch/logo.txt\n"
+      "  Custom ASCII/Unicode logo. Add '# distro: <name>' as the\n"
+      "  first line to set the color scheme.\n");
+}
+
+static int parse_cli_args(int argc, char **argv, cli_opts_t *opts, int *exit_code) {
+  memset(opts, 0, sizeof(*opts));
+  opts->rotate_x = 1;
+  opts->rotate_y = 1;
+  opts->speed = 1.0f;
+  opts->show_info = 1;
+  opts->use_color = 1;
+  opts->size_scale = 1.0f;
+  opts->depth = 1.0f;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-      printf(
-          "Usage: fetch [options]\n\n"
-          "Options:\n"
-          "  -l, --logo <name>         Use a logo from fastfetch by name\n"
-          "                            Any logo fastfetch supports works, "
-          "e.g.:\n"
-          "                              gentoo, arch, nixos, debian, ubuntu,\n"
-          "                              fedora, void, alpine, opensuse, "
-          "manjaro,\n"
-          "                              proxmox, pop, linuxmint, "
-          "endeavouros...\n"
-          "                            Run 'fastfetch --list-logos' to see "
-          "all\n"
-          "  --rotate-x                Lock rotation to X axis only\n"
-          "  --rotate-y                Lock rotation to Y axis only\n"
-          "  -s, --speed <float>       Speed multiplier (default 1.0)\n"
-          "  --size <float>            Scale the logo (e.g. 2.0 for double "
-          "size)\n"
-          "  --depth <float>           Scale the 3D depth (default 1.0)\n"
-          "  --height <n>              Override render height in rows\n"
-          "  --no-info                 Just the logo, no system info\n"
-          "  --no-color                Disable logo coloring\n"
-          "  --frames <n>              Stop after n frames (default: run "
-          "forever)\n"
-          "  --infinite                Run forever (compatibility alias; now "
-          "default)\n"
-          "  --shading-mode <mode>     ascii (.,-~:;=!*#$@, the default), or "
-          "opt into\n"
-          "                            sub-cell blocks: sextants (2x3) or "
-          "blocks (2x2)\n"
-          "  --shading-chars <str>     Custom shading ramp, supports UTF-8\n"
-          "  --box                     Draw a border box around the info block\n"
-          "  -V, --version             Show version\n"
-          "  -h, --help                Show this help\n\n"
-          "Config: ~/.config/fetch/config\n"
-          "  List field names to show (in order), one per line.\n"
-          "  Comment out or remove fields to hide them.\n"
-          "  Available fields:\n"
-          "    os, host, kernel, uptime, packages, shell, display, wm,\n"
-          "    displaymanager, theme, icons, font, cursor, terminal, cpu,\n"
-          "    gpu, memory, swap, disk, ip, battery, powerprofile, locale,\n"
-          "    colors\n\n"
-          "  Separators and custom fields:\n"
-          "    ---                      Blank line separator\n"
-          "    custom_Label=value       Static field (e.g. custom_Pronouns=he/him)\n\n"
-          "  Extra disks:\n"
-          "    disk=/home               Show additional mount point\n"
-          "    disk=/data               (repeat for multiple mounts)\n\n"
-          "  Settings:\n"
-          "    label_color=<color>      Label color (red, green, yellow, "
-          "blue,\n"
-          "                             magenta, cyan, white, or ANSI number)\n"
-          "    separator=<char>         Title separator character\n"
-          "    shading_mode=<mode>      ascii (default), blocks or sextants\n"
-          "    shading=<str>            Shading ramp characters\n"
-          "    light=<dir>              Light direction (top-left, top-right, "
-          "top,\n"
-          "                             left, right, front, bottom-left, "
-          "bottom-right)\n"
-          "    spin=<axes>              Rotation axes (x, y, or xy)\n"
-          "    speed=<float>            Rotation speed\n"
-          "    size=<float>             Logo scale\n"
-          "    height=<n>               Render height in rows\n"
-          "    box=<0/1>                Draw a border box around the info block\n"
-          "    show_title=<0/1>         Show user@host title and separator "
-          "(default 1)\n"
-          "    solid_edges=<0/1>        Fill extruded side edges (default 0)\n\n"
-          "Logo: ~/.config/fetch/logo.txt\n"
-          "  Custom ASCII/Unicode logo. Add '# distro: <name>' as the\n"
-          "  first line to set the color scheme.\n");
+      print_help();
+      *exit_code = 0;
       return 0;
     } else if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-V") == 0) {
       printf("fetch %s \"%s\" (%s, %s)\n", FETCH_VERSION, FETCH_CODENAME,
              FETCH_ARCH, FETCH_OS);
+      *exit_code = 0;
       return 0;
     } else if (strcmp(argv[i], "--logo") == 0 || strcmp(argv[i], "-l") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
-      logo_name = argv[++i];
+      opts->logo_name = argv[++i];
     } else if (strcmp(argv[i], "--rotate-x") == 0) {
-      rotation_set = 1;
-      rotate_x = 1;
-      rotate_y = 0;
+      opts->rotation_set = 1;
+      opts->rotate_x = 1;
+      opts->rotate_y = 0;
     } else if (strcmp(argv[i], "--rotate-y") == 0) {
-      rotation_set = 1;
-      rotate_x = 0;
-      rotate_y = 1;
+      opts->rotation_set = 1;
+      opts->rotate_x = 0;
+      opts->rotate_y = 1;
     } else if (strcmp(argv[i], "--speed") == 0 || strcmp(argv[i], "-s") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
       const char *option = argv[i];
-      if (!parse_number(option, argv[++i], -1000.0f, 1000.0f, &speed))
-        return 1;
-      speed_set = 1;
+      if (!parse_number(option, argv[++i], -1000.0f, 1000.0f, &opts->speed)) {
+        *exit_code = 1;
+        return 0;
+      }
+      opts->speed_set = 1;
     } else if (strcmp(argv[i], "--no-info") == 0) {
-      show_info = 0;
+      opts->show_info = 0;
     } else if (strcmp(argv[i], "--no-color") == 0) {
-      use_color = 0;
+      opts->use_color = 0;
     } else if (strcmp(argv[i], "--frames") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
       const char *option = argv[i];
-      if (!parse_integer(option, argv[++i], 0, INT_MAX, &max_frames))
-        return 1;
+      if (!parse_integer(option, argv[++i], 0, INT_MAX, &opts->max_frames)) {
+        *exit_code = 1;
+        return 0;
+      }
     } else if (strcmp(argv[i], "--infinite") == 0) {
-      max_frames = 0;
+      opts->max_frames = 0;
     } else if (strcmp(argv[i], "--shading-chars") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
-      shading = argv[++i];
+      opts->shading = argv[++i];
     } else if (strcmp(argv[i], "--shading-mode") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
-      shading_mode = argv[++i];
+      opts->shading_mode = argv[++i];
     } else if (strcmp(argv[i], "--height") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
       const char *option = argv[i];
-      if (!parse_integer(option, argv[++i], 1, MAX_HEIGHT, &config_height))
-        return 1;
-      height_set = 1;
+      if (!parse_integer(option, argv[++i], 1, MAX_HEIGHT, &opts->height)) {
+        *exit_code = 1;
+        return 0;
+      }
+      opts->height_set = 1;
     } else if (strcmp(argv[i], "--size") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
       const char *option = argv[i];
-      if (!parse_number(option, argv[++i], 0.5f, 5.0f, &size_scale))
-        return 1;
-      size_set = 1;
+      if (!parse_number(option, argv[++i], 0.5f, 5.0f, &opts->size_scale)) {
+        *exit_code = 1;
+        return 0;
+      }
+      opts->size_set = 1;
     } else if (strcmp(argv[i], "--depth") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
-        return 1;
+        *exit_code = 1;
+        return 0;
       }
       const char *option = argv[i];
-      if (!parse_number(option, argv[++i], 0.1f, 10.0f, &config_depth))
-        return 1;
-      depth_set = 1;
-      depth_user_set = 1;
+      if (!parse_number(option, argv[++i], 0.1f, 10.0f, &opts->depth)) {
+        *exit_code = 1;
+        return 0;
+      }
+      opts->depth_set = 1;
     } else if (strcmp(argv[i], "--box") == 0) {
-      box_flag = 1;
+      opts->box_flag = 1;
     } else {
       fprintf(stderr, "unknown option: %s\nTry 'fetch --help'\n", argv[i]);
-      return 1;
+      *exit_code = 1;
+      return 0;
     }
   }
+  return 1;
+}
 
-  int cli_height = config_height;
-  float cli_size = size_scale, cli_depth = config_depth;
-  config_defaults();
-  load_config();
-  if (height_set) config_height = cli_height;
-  if (size_set) size_scale = cli_size;
-  if (depth_set) { config_depth = cli_depth; depth_user_set = 1; }
-  platform_get_term_size(&term_rows, &term_cols);
+static void setup_logo(const cli_opts_t *opts, const char **out_outer,
+                       const char **out_inner) {
+  char distro[64] = "";
 
-  // Shading: CLI flags, then config, then the ascii default
-  if (!shading && config_shading[0])
-    shading = config_shading;
-  if (!shading_mode && config_shading_mode[0])
-    shading_mode = config_shading_mode;
-  if (!select_shading(shading_mode, shading)) {
-    fprintf(stderr, "unknown shading mode: %s\nTry 'fetch --help'\n",
-            shading_mode);
-    return 1;
-  }
-  if (!speed_set && config_speed_set)
-    speed = config_speed;
-  if (config_spin_x >= 0 && !rotation_set) {
-    rotate_x = config_spin_x;
-    rotate_y = config_spin_y;
-  }
-  if (box_flag)
-    config_box = 1;
-
-  if (logo_name) {
-    if (logo_load_builtin(&g_logo, logo_name)) {
-      logo_sync_to_globals(&g_logo);
-    } else {
-      int got = load_logo_fastfetch(logo_name);
-      if (!got) {
-        load_default_logo();
-      }
+  logo_init(&g_logo);
+  if (opts->logo_name) {
+    if (!logo_load_builtin(&g_logo, opts->logo_name) &&
+        !logo_load_fastfetch(&g_logo, opts->logo_name)) {
+      logo_load_default(&g_logo);
     }
-    strncpy(distro, logo_name, sizeof(distro) - 1);
+    strncpy(distro, opts->logo_name, sizeof(distro) - 1);
   } else {
     // Try logo.txt first
-    int has_custom_logo = load_logo_file();
-    if (file_distro[0])
-      strncpy(distro, file_distro, sizeof(distro) - 1);
+    int has_custom_logo = logo_load_file(&g_logo, NULL);
+    if (g_logo.distro[0])
+      strncpy(distro, g_logo.distro, sizeof(distro) - 1);
     else
-      detect_distro(distro, sizeof(distro));
+      logo_detect_distro(distro, sizeof(distro));
 
     // Only try fastfetch if no custom logo.txt was loaded
     int got_logo = has_custom_logo;
     if (!got_logo && distro[0]) {
       if (logo_load_builtin(&g_logo, distro)) {
-        logo_sync_to_globals(&g_logo);
         got_logo = 1;
       } else {
-        got_logo = load_logo_fastfetch(distro);
-        if (!got_logo && distro_id_like[0]) {
+        got_logo = logo_load_fastfetch(&g_logo, distro);
+        if (!got_logo && g_logo.distro_id_like[0]) {
           char like_copy[64];
-          strncpy(like_copy, distro_id_like, sizeof(like_copy) - 1);
+          strncpy(like_copy, g_logo.distro_id_like, sizeof(like_copy) - 1);
           like_copy[sizeof(like_copy) - 1] = '\0';
           char *tok = strtok(like_copy, " ");
           while (tok && !got_logo) {
-            got_logo = load_logo_fastfetch(tok);
+            got_logo = logo_load_fastfetch(&g_logo, tok);
             if (got_logo)
               strncpy(distro, tok, sizeof(distro) - 1);
             tok = strtok(NULL, " ");
@@ -3038,12 +3071,11 @@ int main(int argc, char **argv) {
         }
       }
     }
-    if (!got_logo && logo_rows == 0) {
+    if (!got_logo && g_logo.rows == 0) {
       if (distro[0] && logo_load_builtin(&g_logo, distro)) {
-        logo_sync_to_globals(&g_logo);
         got_logo = 1;
       } else {
-        load_default_logo();
+        logo_load_default(&g_logo);
 #ifndef _WIN32
         if (distro[0] && strcasecmp(distro, "gentoo") != 0)
           fprintf(stderr,
@@ -3056,15 +3088,19 @@ int main(int argc, char **argv) {
   }
 
   // Process logo into codepoint cells
-  process_logo();
+  logo_process(&g_logo);
 
+  *out_outer = "\033[1;35m";
+  *out_inner = "\033[1;37m";
   if (distro[0])
-    set_distro_colors(distro);
-  if (config_logo_outer[0])
-    color_outer = config_logo_outer;
-  if (config_logo_inner[0])
-    color_inner = config_logo_inner;
+    logo_set_distro_colors(distro, out_outer, out_inner);
+  if (g_config.config_logo_outer[0])
+    *out_outer = g_config.config_logo_outer;
+  if (g_config.config_logo_inner[0])
+    *out_inner = g_config.config_logo_inner;
+}
 
+static void gather_all_info(int show_info) {
   typedef void (*gather_fn)(void);
   gather_fn fns[F_COUNT] = {
       [F_OS] = gather_os,
@@ -3093,41 +3129,43 @@ int main(int argc, char **argv) {
       [F_COLORS] = NULL,
   };
 
+  fetch_line_count = 0;
+  box_width = 0;
   for (int i = 0; i < F_COUNT; i++)
     field_line[i] = -1;
 
   if (show_info) {
-    if (config_show_title)
+    if (g_config.config_show_title)
       gather_title();
-    for (int i = 0; i < field_count; i++) {
-      int id = field_order[i];
+    for (int i = 0; i < g_config.field_count; i++) {
+      int id = g_config.field_order[i];
       if (id == F_SEPARATOR) {
         add_line("");
       } else if (id >= F_CUSTOM_BASE && id < F_CUSTOM_BASE + MAX_CUSTOM) {
         int ci = id - F_CUSTOM_BASE;
-        add_info(custom_label[ci], "%s", custom_value[ci]);
+        add_info(g_config.custom_label[ci], "%s", g_config.custom_value[ci]);
       } else if (id == F_COLORS) {
         add_line("");
         add_line("\033[40m   \033[41m   \033[42m   \033[43m   "
                  "\033[44m   \033[45m   \033[46m   \033[47m   \033[0m");
         add_line("\033[100m   \033[101m   \033[102m   \033[103m   "
                  "\033[104m   \033[105m   \033[106m   \033[107m   \033[0m");
-      } else if (id < F_COUNT && fns[id]) {
+      } else if (id >= 0 && id < F_COUNT && fns[id]) {
         current_field = id;
         fns[id]();
       }
     }
     current_field = -1;
   }
-  if (config_box)
+  if (g_config.config_box)
     box_wrap_lines();
-  apply_layout(show_info);
+}
 
-  build_points();
-
+static int run_animation_loop(const cli_opts_t *opts, const char *color_outer,
+                              const char *color_inner) {
   float A = 0.0f;
   float B = 0.0f;
-  float K1 = 37.0f * logo_height / 36.0f * size_scale;
+  float K1 = 37.0f * logo_height / 36.0f * g_config.size_scale;
   const float K2 = 5.5f;
 
   // Compute the face-on (A=0, B=0) projection extent from the point
@@ -3144,17 +3182,18 @@ int main(int argc, char **argv) {
   float fixed_y_center = face_up + 1.0f;
 
   float hlx, hly, hlz;
-  render_compute_half_vector(light_x, light_y, light_z, &hlx, &hly, &hlz);
+  render_compute_half_vector(g_config.light_x, g_config.light_y, g_config.light_z,
+                             &hlx, &hly, &hlz);
 
   platform_term_caps_t caps;
   platform_terminal_init(&caps);
 
-  int fetch_start = show_info ? 1 : 0;
+  int fetch_start = opts->show_info ? 1 : 0;
   // Tighten render_height to fit the face-on logo + info,
   // but not when the user explicitly set --height
-  if (config_height == 0) {
+  if (g_config.config_height == 0) {
     int logo_bottom = (int)(fixed_y_center + face_dn) + 2;
-    int info_bottom = show_info ? fetch_start + fetch_line_count + 1 : 0;
+    int info_bottom = opts->show_info ? fetch_start + fetch_line_count + 1 : 0;
     int needed = logo_bottom > info_bottom ? logo_bottom : info_bottom;
     if (needed < render_height)
       render_height = needed;
@@ -3162,8 +3201,10 @@ int main(int argc, char **argv) {
 
   int mouse_dragging = 0;
   float drag_vx = 0.0f, drag_vy = 0.0f;
+  char *out_buf = NULL;
+  size_t out_cap = 0;
 
-  for (int frame = 0; max_frames == 0 || frame < max_frames; frame++) {
+  for (int frame = 0; opts->max_frames == 0 || frame < opts->max_frames; frame++) {
     if (platform_is_interrupted())
       break;
 
@@ -3193,10 +3234,10 @@ int main(int argc, char **argv) {
       platform_get_term_size(&term_rows, &term_cols);
       int old_h = render_height, old_w = anim_width;
       int old_stacked = layout_stacked, old_clip = info_clip_cols;
-      apply_layout(show_info);
+      apply_layout(opts->show_info);
       if (render_height != old_h || anim_width != old_w ||
           layout_stacked != old_stacked || info_clip_cols != old_clip) {
-        K1 = 37.0f * logo_height / 36.0f * size_scale;
+        K1 = 37.0f * logo_height / 36.0f * g_config.size_scale;
         platform_write_output("\033[2J", 4);
       }
     }
@@ -3204,7 +3245,7 @@ int main(int argc, char **argv) {
     // Uptime, memory, swap, and battery are direct file/API reads (no popen),
     // so they don't hitch the animation. Disk/ip use popen/slow queries and
     // stay static (user can restart to refresh those).
-    if (show_info && frame > 0 && frame % 20 == 0) {
+    if (opts->show_info && frame > 0 && frame % 20 == 0) {
       is_refresh_pass = 1;
       if (field_line[F_UPTIME] >= 0) {
         current_field = F_UPTIME;
@@ -3232,12 +3273,12 @@ int main(int argc, char **argv) {
         A += drag_vx;
         B += drag_vy;
       } else {
-        A += rotate_x ? 0.04f * speed : 0.0f;
-        B += rotate_y ? 0.06f * speed : 0.0f;
+        A += opts->rotate_x ? 0.04f * opts->speed : 0.0f;
+        B += opts->rotate_y ? 0.06f * opts->speed : 0.0f;
       }
     }
-    const float lx = light_x, ly = light_y, lz = light_z;
-    const float y_center = (!layout_stacked && show_info)
+    const float lx = g_config.light_x, ly = g_config.light_y, lz = g_config.light_z;
+    const float y_center = (!layout_stacked && opts->show_info)
                               ? fixed_y_center
                               : render_height * 0.5f;
     const int smax = shading_count - 1;
@@ -3250,9 +3291,6 @@ int main(int argc, char **argv) {
     int left_padding;
     get_alignment_padding(&top_padding, &left_padding);
 
-    // Batch entire frame into a single write (reuse buffer across frames)
-    static char *out_buf = NULL;
-    static size_t out_cap = 0;
     size_t need = (render_height + stacked_info_rows + 2) * (2048u + left_padding) + 64 + top_padding;
     if (need > out_cap) {
       free(out_buf);
@@ -3276,8 +3314,8 @@ int main(int argc, char **argv) {
     // c is in 30-37 or 90-97, pre-encode the 6-byte prefix (cached across frames)
     static char ansi_tbl[128][8];
     static int ansi_len[128];
-    int inner_len = strlen(color_inner);
-    int outer_len = strlen(color_outer);
+    int inner_len = (int)strlen(color_inner);
+    int outer_len = (int)strlen(color_outer);
 
     if (top_padding > 0) {
       memset(p, '\n', top_padding);
@@ -3290,7 +3328,7 @@ int main(int argc, char **argv) {
         p += left_padding;
       }
 
-      if (!use_color) {
+      if (!opts->use_color) {
         for (int j = 0; j < aw && p + 8 < end; j++) {
           int c = 0;
           const char *sc = cell_glyph(i, j, smax, &c);
@@ -3312,7 +3350,7 @@ int main(int argc, char **argv) {
             *p++ = ' ';
           } else {
             if (c != prev_color) {
-              if (logo_has_ansi && c > 0 && c < 128) {
+              if (g_logo.has_ansi && c > 0 && c < 128) {
                 // Build ANSI escape lazily on first use
                 if (!ansi_len[c]) {
                   ansi_len[c] = snprintf(ansi_tbl[c], sizeof(ansi_tbl[c]),
@@ -3365,6 +3403,59 @@ int main(int argc, char **argv) {
     platform_sleep_frame(50000);
   }
 
+  free(out_buf);
   platform_terminal_cleanup();
   return 0;
+}
+
+int main(int argc, char **argv) {
+  cli_opts_t opts;
+  int exit_code = 0;
+  if (!parse_cli_args(argc, argv, &opts, &exit_code))
+    return exit_code;
+
+  config_init_defaults(&g_config);
+  char cfg_path[512];
+  config_get_default_path(cfg_path, sizeof(cfg_path));
+  config_load_file(&g_config, cfg_path);
+
+  if (opts.height_set)
+    g_config.config_height = opts.height;
+  if (opts.size_set)
+    g_config.size_scale = opts.size_scale;
+  if (opts.depth_set) {
+    g_config.config_depth = opts.depth;
+    g_config.depth_user_set = 1;
+  }
+  platform_get_term_size(&term_rows, &term_cols);
+
+  // Shading: CLI flags, then config, then the ascii default
+  const char *shading =
+      opts.shading ? opts.shading
+                   : (g_config.config_shading[0] ? g_config.config_shading : NULL);
+  const char *shading_mode =
+      opts.shading_mode
+          ? opts.shading_mode
+          : (g_config.config_shading_mode[0] ? g_config.config_shading_mode : NULL);
+  if (!select_shading(shading_mode, shading)) {
+    fprintf(stderr, "unknown shading mode: %s\nTry 'fetch --help'\n",
+            shading_mode);
+    return 1;
+  }
+  if (!opts.speed_set && g_config.config_speed_set)
+    opts.speed = g_config.config_speed;
+  if (g_config.config_spin_x >= 0 && !opts.rotation_set) {
+    opts.rotate_x = g_config.config_spin_x;
+    opts.rotate_y = g_config.config_spin_y;
+  }
+  if (opts.box_flag)
+    g_config.config_box = 1;
+
+  const char *color_outer = NULL, *color_inner = NULL;
+  setup_logo(&opts, &color_outer, &color_inner);
+  gather_all_info(opts.show_info);
+  apply_layout(opts.show_info);
+  build_points();
+
+  return run_animation_loop(&opts, color_outer, color_inner);
 }

@@ -2,6 +2,7 @@
 #define FETCH_CORE_COMMON_H
 
 #include <stddef.h>
+#include "src/platform/platform.h"
 
 // Text alignments
 enum v_alignment {
@@ -27,6 +28,18 @@ void sanitize_text(char *text);
 
 // Accumulate a decimal digit into a non-negative escape parameter, saturating at INT_MAX
 int append_escape_digit(int number, char digit);
+
+// Shared SGR mouse escape sequence parser state and chunk parser
+typedef struct {
+  int dragging;
+  int last_x;
+  int last_y;
+} sgr_mouse_state_t;
+
+platform_input_event_t parse_sgr_input_chunk(sgr_mouse_state_t *state,
+                                             const char *buf, size_t len,
+                                             platform_mouse_event_t *mouse_event,
+                                             size_t *consumed);
 
 // Parse a finite float in [min, max], printing an error to stderr on failure
 int parse_number(const char *option, const char *text, float min, float max,

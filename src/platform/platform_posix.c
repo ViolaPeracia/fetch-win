@@ -9,6 +9,7 @@
 #endif
 
 #include "src/platform/platform.h"
+#include "src/core/common.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,7 @@ static struct termios orig_termios;
 static int termios_saved = 0;
 static int g_initialized = 0;
 static int g_cleaned_up = 0;
+static int g_supports_vt = 0;
 
 int platform_terminal_init(platform_term_caps_t *caps) {
   g_cleaned_up = 0;
@@ -64,6 +66,8 @@ int platform_terminal_init(platform_term_caps_t *caps) {
       }
     }
   }
+
+  g_supports_vt = supports_vt;
 
   if (caps) {
     caps->is_tty = is_tty;
@@ -121,9 +125,11 @@ void platform_terminal_cleanup(void) {
   }
 
   /* Disable mouse tracking (?1002l, ?1006l) and restore cursor (?25h) */
-  const char cleanup_seq[] = "\033[?1002l\033[?1006l\033[?25h";
-  ssize_t ret = write(STDOUT_FILENO, cleanup_seq, sizeof(cleanup_seq) - 1);
-  (void)ret;
+  if (g_supports_vt) {
+    const char cleanup_seq[] = "\033[?1002l\033[?1006l\033[?25h";
+    ssize_t ret = write(STDOUT_FILENO, cleanup_seq, sizeof(cleanup_seq) - 1);
+    (void)ret;
+  }
 }
 
 void platform_get_term_size(int *rows, int *cols) {
@@ -164,112 +170,12 @@ int platform_is_interrupted(void) {
 
 static char s_ibuf[128];
 static int s_ibuf_len = 0;
-static int s_mouse_dragging = 0;
-static int s_mouse_last_x = 0;
-static int s_mouse_last_y = 0;
-
-static int append_escape_digit(int number, char digit) {
-  int value = digit - '0';
-  return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
-}
+static sgr_mouse_state_t s_mouse_state = {0};
 
 platform_input_event_t platform_parse_input_chunk(const char *buf, size_t len,
                                                   platform_mouse_event_t *mouse_event,
                                                   size_t *consumed) {
-  if (consumed) *consumed = 0;
-  if (!buf || len == 0) return INPUT_NONE;
-
-  /* Any non-escape character is treated as an exit keypress */
-  if (buf[0] != '\033') {
-    if (consumed) *consumed = 1;
-    return INPUT_EXIT_KEY;
-  }
-
-  /* Must have at least "\033[<" (3 bytes) to be an SGR mouse sequence */
-  if (len < 3) {
-    return INPUT_NONE; /* Incomplete sequence */
-  }
-
-  if (buf[1] == '[' && buf[2] == '<') {
-    size_t j = 3;
-    int btn = 0, mx = 0, my = 0;
-
-    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      btn = append_escape_digit(btn, buf[j++]);
-    }
-    if (j >= len) return INPUT_NONE;
-    if (buf[j] == ';') j++;
-
-    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      mx = append_escape_digit(mx, buf[j++]);
-    }
-    if (j >= len) return INPUT_NONE;
-    if (buf[j] == ';') j++;
-
-    while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      my = append_escape_digit(my, buf[j++]);
-    }
-    if (j >= len) return INPUT_NONE;
-
-    char trail = buf[j++];
-    if (trail != 'M' && trail != 'm') {
-      if (consumed) *consumed = j;
-      return INPUT_NONE;
-    }
-
-    if (consumed) *consumed = j;
-
-    if (btn == 0 && trail == 'M') {
-      s_mouse_dragging = 1;
-      s_mouse_last_x = mx;
-      s_mouse_last_y = my;
-      if (mouse_event) {
-        mouse_event->btn = 0;
-        mouse_event->x = mx;
-        mouse_event->y = my;
-        mouse_event->dx = 0;
-        mouse_event->dy = 0;
-      }
-      return INPUT_NONE;
-    } else if (btn == 32 && trail == 'M' && s_mouse_dragging) {
-      int dx = mx - s_mouse_last_x;
-      int dy = my - s_mouse_last_y;
-      s_mouse_last_x = mx;
-      s_mouse_last_y = my;
-      if (mouse_event) {
-        mouse_event->btn = 32;
-        mouse_event->x = mx;
-        mouse_event->y = my;
-        mouse_event->dx = dx;
-        mouse_event->dy = dy;
-      }
-      return INPUT_MOUSE_DRAG;
-    } else if (btn == 0 && trail == 'm') {
-      s_mouse_dragging = 0;
-      if (mouse_event) {
-        mouse_event->btn = 0;
-        mouse_event->x = mx;
-        mouse_event->y = my;
-        mouse_event->dx = 0;
-        mouse_event->dy = 0;
-      }
-      return INPUT_MOUSE_UP;
-    }
-    return INPUT_NONE;
-  }
-
-  /* Unrecognized escape sequence - skip past terminal letter */
-  size_t i = 1;
-  if (len > 1 && buf[1] == '[') {
-    i = 2;
-    while (i < len && (buf[i] < 0x40 || buf[i] > 0x7E)) i++;
-    if (i < len) i++;
-  } else {
-    while (i < len && buf[i] < 0x40) i++;
-    if (i < len) i++;
-  }
-  if (consumed) *consumed = i;
-  return INPUT_NONE;
+  return parse_sgr_input_chunk(&s_mouse_state, buf, len, mouse_event, consumed);
 }
 
 #ifdef FETCH_TESTING
@@ -429,48 +335,14 @@ int platform_detect_os_id(char *out, size_t outsz) {
   return 0;
 }
 
-/* --- System Information Stubs (Full POSIX gather extraction is Phase 6+) --- */
-
-void platform_gather_title(char *out_user, size_t usersz, char *out_host, size_t hostsz) {
-  if (out_user && usersz > 0) out_user[0] = '\0';
-  if (out_host && hostsz > 0) out_host[0] = '\0';
-}
-void platform_gather_os(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_host(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_kernel(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_uptime(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_packages(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_shell(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_display(platform_emit_info_cb emit_cb) { (void)emit_cb; }
-void platform_gather_wm(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_displaymanager(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_theme(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_icons(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_font(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_cursor(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_terminal(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_cpu(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_gpu(platform_emit_info_cb emit_cb) { (void)emit_cb; }
-void platform_gather_memory(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_swap(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_disk(const char *path, char *out, size_t outsz) { (void)path; if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_ip(platform_emit_info_cb emit_cb) { (void)emit_cb; }
-void platform_gather_battery(char *out_label, size_t labelsz, char *out_val, size_t valsz) {
-  if (out_label && labelsz > 0) out_label[0] = '\0';
-  if (out_val && valsz > 0) out_val[0] = '\0';
-}
-void platform_gather_locale(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_gather_powerprofile(char *out, size_t outsz) { if (out && outsz > 0) out[0] = '\0'; }
-void platform_invalidate_info_cache(void) {}
-
 #ifdef FETCH_TESTING
 /* --- Test Injections --- */
 
 void platform_reset_input_state_for_test(void) {
   s_ibuf_len = 0;
-  s_mouse_dragging = 0;
-  s_mouse_last_x = 0;
-  s_mouse_last_y = 0;
+  s_mouse_state.dragging = 0;
+  s_mouse_state.last_x = 0;
+  s_mouse_state.last_y = 0;
 }
 
 void platform_set_interrupted_for_test(int val) {

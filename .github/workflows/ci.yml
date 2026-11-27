@@ -65,7 +65,7 @@ jobs:
             '-DFETCH_OS="Windows_NT"' `
             fetch.c src/core/common.c src/renderer/renderer.c src/config/config.c `
             src/logo/logo.c src/platform/platform_win.c `
-            -o fetch.exe -lm -lws2_32 -ldxgi -liphlpapi -lversion 2> warn.log
+            -o fetch.exe -lm -lws2_32 -ldxgi -liphlpapi 2> warn.log
           if ($LASTEXITCODE -ne 0) { Get-Content warn.log; exit 1 }
           Get-Content warn.log
           Write-Host "  warning count: $((Get-Content warn.log | Measure-Object -Line).Lines)"

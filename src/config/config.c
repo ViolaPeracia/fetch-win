@@ -13,37 +13,20 @@
 #include <ctype.h>
 
 // Global config instance
-fetch_config_t g_config;
-
-// Backward-compatibility global variables
-int field_enabled[F_COUNT];
-int field_order[MAX_FIELDS];
-int field_count = 0;
-char custom_label[MAX_CUSTOM][64];
-char custom_value[MAX_CUSTOM][256];
-int custom_count = 0;
-char label_color[16] = "35";
-int config_height = 0;
-float size_scale = 1.0f;
-float config_speed = 0.0f;
-int config_speed_set = 0;
-int config_spin_x = -1;
-int config_spin_y = -1;
-int config_box = 0;
-int config_show_title = 1;
-int config_solid_edges = 0;
-char config_shading[128] = "";
-char config_shading_mode[16] = "";
-char config_separator[8] = "-";
-float config_depth = 1.0f;
-int depth_user_set = 0;
-char config_logo_outer[32] = "";
-char config_logo_inner[32] = "";
-char extra_disks[MAX_EXTRA_DISKS][128];
-int extra_disk_count = 0;
-enum v_alignment config_v_alignment = V_ALIGN_TOP;
-enum h_alignment config_h_alignment = H_ALIGN_LEFT;
-float light_x = 0.4082f, light_y = 0.8165f, light_z = -0.4082f;
+fetch_config_t g_config = {
+    .label_color = "35",
+    .size_scale = 1.0f,
+    .config_spin_x = -1,
+    .config_spin_y = -1,
+    .config_show_title = 1,
+    .config_separator = "-",
+    .config_depth = 1.0f,
+    .config_v_alignment = V_ALIGN_TOP,
+    .config_h_alignment = H_ALIGN_LEFT,
+    .light_x = 0.4082f,
+    .light_y = 0.8165f,
+    .light_z = -0.4082f,
+};
 
 static const struct {
   const char *name;
@@ -92,108 +75,6 @@ const char *config_field_name_from_id(int id) {
     }
   }
   return NULL;
-}
-
-void config_sync_to_globals(const fetch_config_t *cfg) {
-  if (!cfg) return;
-  for (int i = 0; i < F_COUNT; i++) {
-    field_enabled[i] = cfg->field_enabled[i];
-  }
-  for (int i = 0; i < cfg->field_count && i < MAX_FIELDS; i++) {
-    field_order[i] = cfg->field_order[i];
-  }
-  field_count = cfg->field_count;
-  custom_count = cfg->custom_count;
-  for (int i = 0; i < cfg->custom_count && i < MAX_CUSTOM; i++) {
-    strncpy(custom_label[i], cfg->custom_label[i], sizeof(custom_label[0]) - 1);
-    custom_label[i][sizeof(custom_label[0]) - 1] = '\0';
-    strncpy(custom_value[i], cfg->custom_value[i], sizeof(custom_value[0]) - 1);
-    custom_value[i][sizeof(custom_value[0]) - 1] = '\0';
-  }
-  strncpy(label_color, cfg->label_color, sizeof(label_color) - 1);
-  label_color[sizeof(label_color) - 1] = '\0';
-  config_height = cfg->config_height;
-  size_scale = cfg->size_scale;
-  config_speed = cfg->config_speed;
-  config_speed_set = cfg->config_speed_set;
-  config_spin_x = cfg->config_spin_x;
-  config_spin_y = cfg->config_spin_y;
-  config_box = cfg->config_box;
-  config_show_title = cfg->config_show_title;
-  config_solid_edges = cfg->config_solid_edges;
-  strncpy(config_shading, cfg->config_shading, sizeof(config_shading) - 1);
-  config_shading[sizeof(config_shading) - 1] = '\0';
-  strncpy(config_shading_mode, cfg->config_shading_mode, sizeof(config_shading_mode) - 1);
-  config_shading_mode[sizeof(config_shading_mode) - 1] = '\0';
-  strncpy(config_separator, cfg->config_separator, sizeof(config_separator) - 1);
-  config_separator[sizeof(config_separator) - 1] = '\0';
-  config_depth = cfg->config_depth;
-  depth_user_set = cfg->depth_user_set;
-  strncpy(config_logo_outer, cfg->config_logo_outer, sizeof(config_logo_outer) - 1);
-  config_logo_outer[sizeof(config_logo_outer) - 1] = '\0';
-  strncpy(config_logo_inner, cfg->config_logo_inner, sizeof(config_logo_inner) - 1);
-  config_logo_inner[sizeof(config_logo_inner) - 1] = '\0';
-  extra_disk_count = cfg->extra_disk_count;
-  for (int i = 0; i < cfg->extra_disk_count && i < MAX_EXTRA_DISKS; i++) {
-    strncpy(extra_disks[i], cfg->extra_disks[i], sizeof(extra_disks[0]) - 1);
-    extra_disks[i][sizeof(extra_disks[0]) - 1] = '\0';
-  }
-  config_v_alignment = cfg->config_v_alignment;
-  config_h_alignment = cfg->config_h_alignment;
-  light_x = cfg->light_x;
-  light_y = cfg->light_y;
-  light_z = cfg->light_z;
-}
-
-void config_sync_from_globals(fetch_config_t *cfg) {
-  if (!cfg) return;
-  for (int i = 0; i < F_COUNT; i++) {
-    cfg->field_enabled[i] = field_enabled[i];
-  }
-  for (int i = 0; i < field_count && i < MAX_FIELDS; i++) {
-    cfg->field_order[i] = field_order[i];
-  }
-  cfg->field_count = field_count;
-  cfg->custom_count = custom_count;
-  for (int i = 0; i < custom_count && i < MAX_CUSTOM; i++) {
-    strncpy(cfg->custom_label[i], custom_label[i], sizeof(cfg->custom_label[0]) - 1);
-    cfg->custom_label[i][sizeof(cfg->custom_label[0]) - 1] = '\0';
-    strncpy(cfg->custom_value[i], custom_value[i], sizeof(cfg->custom_value[0]) - 1);
-    cfg->custom_value[i][sizeof(cfg->custom_value[0]) - 1] = '\0';
-  }
-  strncpy(cfg->label_color, label_color, sizeof(cfg->label_color) - 1);
-  cfg->label_color[sizeof(cfg->label_color) - 1] = '\0';
-  cfg->config_height = config_height;
-  cfg->size_scale = size_scale;
-  cfg->config_speed = config_speed;
-  cfg->config_speed_set = config_speed_set;
-  cfg->config_spin_x = config_spin_x;
-  cfg->config_spin_y = config_spin_y;
-  cfg->config_box = config_box;
-  cfg->config_show_title = config_show_title;
-  cfg->config_solid_edges = config_solid_edges;
-  strncpy(cfg->config_shading, config_shading, sizeof(cfg->config_shading) - 1);
-  cfg->config_shading[sizeof(cfg->config_shading) - 1] = '\0';
-  strncpy(cfg->config_shading_mode, config_shading_mode, sizeof(cfg->config_shading_mode) - 1);
-  cfg->config_shading_mode[sizeof(cfg->config_shading_mode) - 1] = '\0';
-  strncpy(cfg->config_separator, config_separator, sizeof(cfg->config_separator) - 1);
-  cfg->config_separator[sizeof(cfg->config_separator) - 1] = '\0';
-  cfg->config_depth = config_depth;
-  cfg->depth_user_set = depth_user_set;
-  strncpy(cfg->config_logo_outer, config_logo_outer, sizeof(cfg->config_logo_outer) - 1);
-  cfg->config_logo_outer[sizeof(cfg->config_logo_outer) - 1] = '\0';
-  strncpy(cfg->config_logo_inner, config_logo_inner, sizeof(cfg->config_logo_inner) - 1);
-  cfg->config_logo_inner[sizeof(cfg->config_logo_inner) - 1] = '\0';
-  cfg->extra_disk_count = extra_disk_count;
-  for (int i = 0; i < extra_disk_count && i < MAX_EXTRA_DISKS; i++) {
-    strncpy(cfg->extra_disks[i], extra_disks[i], sizeof(cfg->extra_disks[0]) - 1);
-    cfg->extra_disks[i][sizeof(cfg->extra_disks[0]) - 1] = '\0';
-  }
-  cfg->config_v_alignment = config_v_alignment;
-  cfg->config_h_alignment = config_h_alignment;
-  cfg->light_x = light_x;
-  cfg->light_y = light_y;
-  cfg->light_z = light_z;
 }
 
 void config_init_defaults(fetch_config_t *cfg) {
@@ -542,35 +423,41 @@ int config_load_file(fetch_config_t *cfg, const char *path) {
   return 1;
 }
 
+#if defined(__GNUC__) || defined(__clang__)
 __attribute__((weak)) void platform_get_config_path(char *out, size_t outsz);
+#elif !defined(FETCH_NO_PLATFORM)
+void platform_get_config_path(char *out, size_t outsz);
+#endif
 
 void config_get_default_path(char *out, size_t outsz) {
   if (!out || outsz == 0) return;
+#if defined(__GNUC__) || defined(__clang__)
   if (platform_get_config_path) {
     platform_get_config_path(out, outsz);
     if (out[0]) return;
   }
+#elif !defined(FETCH_NO_PLATFORM)
+  platform_get_config_path(out, outsz);
+  if (out[0]) return;
+#endif
+#ifdef _WIN32
+  const char *appdata = getenv("APPDATA");
+  if (appdata && appdata[0]) {
+    snprintf(out, outsz, "%s/fetch/config", appdata);
+    return;
+  }
+#endif
   const char *home = getenv("HOME");
   if (home && home[0]) {
     snprintf(out, outsz, "%s/.config/fetch/config", home);
-  } else {
-    out[0] = '\0';
-  }
-}
-
-void config_defaults(void) {
-  config_init_defaults(&g_config);
-  config_sync_to_globals(&g_config);
-}
-
-void load_config(void) {
-  char path[512];
-  config_get_default_path(path, sizeof(path));
-  if (path[0] == '\0')
     return;
-
-  config_sync_from_globals(&g_config);
-  if (config_load_file(&g_config, path)) {
-    config_sync_to_globals(&g_config);
   }
+#ifdef _WIN32
+  const char *userprofile = getenv("USERPROFILE");
+  if (userprofile && userprofile[0]) {
+    snprintf(out, outsz, "%s/.config/fetch/config", userprofile);
+    return;
+  }
+#endif
+  out[0] = '\0';
 }

@@ -591,30 +591,59 @@ static void test_platform_paths_os(void) {
     TEST_ASSERT(strlen(logo_path) > 0, "platform_get_logo_path returns non-empty path");
     TEST_ASSERT(strstr(logo_path, "logo.txt") != NULL, "Logo path contains 'logo.txt'");
 
-    /* Test with explicit custom HOME */
+    /* Test with explicit custom APPDATA and HOME fallback */
+    char orig_appdata[256] = "";
     char orig_home[256] = "";
+    char orig_userprofile[256] = "";
+    char *cur_appdata = getenv("APPDATA");
     char *cur_home = getenv("HOME");
+    char *cur_userprofile = getenv("USERPROFILE");
+    if (cur_appdata) strncpy(orig_appdata, cur_appdata, sizeof(orig_appdata) - 1);
     if (cur_home) strncpy(orig_home, cur_home, sizeof(orig_home) - 1);
+    if (cur_userprofile) strncpy(orig_userprofile, cur_userprofile, sizeof(orig_userprofile) - 1);
 
+    _putenv("APPDATA=C:\\mock_appdata");
     _putenv("HOME=C:\\mock_home");
+    _putenv("USERPROFILE=");
+
+    config_path[0] = '\0';
+    platform_get_config_path(config_path, sizeof(config_path));
+    TEST_ASSERT(strstr(config_path, "mock_appdata") != NULL,
+                "platform_get_config_path prefers APPDATA when neither file exists");
+
+    _putenv("APPDATA=");
 
     config_path[0] = '\0';
     platform_get_config_path(config_path, sizeof(config_path));
     TEST_ASSERT(strstr(config_path, "mock_home") != NULL,
-                "platform_get_config_path respects custom HOME directory");
+                "platform_get_config_path falls back to HOME when APPDATA is unset");
 
     logo_path[0] = '\0';
     platform_get_logo_path(logo_path, sizeof(logo_path));
     TEST_ASSERT(strstr(logo_path, "mock_home") != NULL,
-                "platform_get_logo_path respects custom HOME directory");
+                "platform_get_logo_path falls back to HOME when APPDATA is unset");
 
-    /* Restore HOME */
+    /* Restore APPDATA, HOME, USERPROFILE */
+    if (orig_appdata[0]) {
+        char env_buf[300];
+        snprintf(env_buf, sizeof(env_buf), "APPDATA=%s", orig_appdata);
+        _putenv(env_buf);
+    } else {
+        _putenv("APPDATA=");
+    }
     if (orig_home[0]) {
         char env_buf[300];
         snprintf(env_buf, sizeof(env_buf), "HOME=%s", orig_home);
         _putenv(env_buf);
     } else {
         _putenv("HOME=");
+    }
+    if (orig_userprofile[0]) {
+        char env_buf[300];
+        snprintf(env_buf, sizeof(env_buf), "USERPROFILE=%s", orig_userprofile);
+        _putenv(env_buf);
+    } else {
+        _putenv("USERPROFILE=");
     }
 
     /* OS detection */

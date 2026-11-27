@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 #include <ctype.h>
 
 #ifndef FETCH_TESTING
@@ -296,6 +297,23 @@ static void test_disk(void) {
     platform_gather_disk("Z:\\NonexistentPathXYZ", disk_bad, sizeof(disk_bad));
     TEST_ASSERT(disk_bad[0] == '\0', "Non-existent drive must return empty string without error");
 
+    /* Long path (>70 chars and >300 chars): must not overflow stack buffer */
+    const char *long_disk_path =
+        "Z:\\this_is_a_very_long_nonexistent_disk_mount_path_exceeding_seventy_characters";
+    char disk_long[256] = "INITIAL";
+    platform_gather_disk(long_disk_path, disk_long, sizeof(disk_long));
+    TEST_ASSERT(disk_long[0] == '\0', "Long (>70 char) nonexistent disk path handled safely without overflow");
+
+    char over_max_path[320];
+    memset(over_max_path, 'a', sizeof(over_max_path) - 1);
+    over_max_path[0] = 'Z';
+    over_max_path[1] = ':';
+    over_max_path[2] = '\\';
+    over_max_path[sizeof(over_max_path) - 1] = '\0';
+    char disk_over[256] = "INITIAL";
+    platform_gather_disk(over_max_path, disk_over, sizeof(disk_over));
+    TEST_ASSERT(disk_over[0] == '\0', "Over-MAX_PATH disk path handled safely without overflow");
+
     /* NULL path safely defaults */
     char disk_null[256] = "";
     platform_gather_disk(NULL, disk_null, sizeof(disk_null));
@@ -487,14 +505,38 @@ static void test_desktop_appearance(void) {
 }
 
 /* ------------------------------------------------------------- */
-/* 15. Package Stub (Phase 5/6 Boundary Contract)                */
+/* 15. Package Discovery & Caching Tests                         */
 /* ------------------------------------------------------------- */
-static void test_package_stub(void) {
-    TEST_SECTION("Package Discovery Stub (Phase 5 Contract)");
+static void test_packages(void) {
+    TEST_SECTION("Package Discovery & Caching");
+
+    platform_invalidate_info_cache();
+    platform_reset_query_counts_for_test();
 
     char pkg[128] = "PRESET";
     platform_gather_packages(pkg, sizeof(pkg));
-    TEST_ASSERT(pkg[0] == '\0', "platform_gather_packages must be a stub returning empty string in Phase 5");
+    TEST_ASSERT(is_valid_utf8(pkg), "platform_gather_packages outputs valid UTF-8");
+    TEST_ASSERT(pkg[sizeof(pkg) - 1] == '\0', "platform_gather_packages null-terminates output");
+    if (pkg[0] != '\0') {
+        TEST_ASSERT(strstr(pkg, "winget:") != NULL ||
+                    strstr(pkg, "Scoop:") != NULL ||
+                    strstr(pkg, "Chocolatey:") != NULL,
+                    "Non-empty package output names a recognized Windows package manager");
+    }
+    TEST_ASSERT(platform_is_field_cached_for_test("packages"),
+                "Packages marked cached after first call");
+    int count_after_first = platform_get_query_count_for_test("packages");
+    TEST_ASSERT(count_after_first == 1, "Packages queried once on initial call");
+
+    char pkg2[128] = "";
+    platform_gather_packages(pkg2, sizeof(pkg2));
+    TEST_ASSERT(platform_get_query_count_for_test("packages") == 1,
+                "Subsequent package call hits cache without re-query");
+    TEST_ASSERT(strcmp(pkg, pkg2) == 0, "Cached package output matches initial output");
+
+    char tiny[4] = "xyz";
+    platform_gather_packages(tiny, sizeof(tiny));
+    TEST_ASSERT(tiny[sizeof(tiny) - 1] == '\0', "Tiny package buffer safely null-terminated");
 
     platform_gather_packages(NULL, 0);
     TEST_ASSERT(1, "platform_gather_packages(NULL, 0) handles NULL safely");
@@ -773,7 +815,7 @@ int main(void) {
     test_display();
     test_wm_and_dm();
     test_desktop_appearance();
-    test_package_stub();
+    test_packages();
     test_static_caching_and_call_avoidance();
     test_dynamic_fields_non_caching();
     test_dynamic_refresh_cadence_contracts();

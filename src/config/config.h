@@ -83,45 +83,7 @@ void config_get_default_path(char *out, size_t outsz);
 int config_field_id_from_name(const char *name);
 const char *config_field_name_from_id(int id);
 
-// Backward-compatibility global instance and synchronization
+// Global configuration instance
 extern fetch_config_t g_config;
-void config_sync_to_globals(const fetch_config_t *cfg);
-void config_sync_from_globals(fetch_config_t *cfg);
-
-// Compatibility globals for existing fetch.c and Phase 0 baseline tests
-extern int field_enabled[F_COUNT];
-extern int field_order[MAX_FIELDS];
-extern int field_count;
-extern char custom_label[MAX_CUSTOM][64];
-extern char custom_value[MAX_CUSTOM][256];
-extern int custom_count;
-extern char label_color[16];
-extern int config_height;
-extern float size_scale;
-extern float config_speed;
-extern int config_speed_set;
-extern int config_spin_x;
-extern int config_spin_y;
-extern int config_box;
-extern int config_show_title;
-extern int config_solid_edges;
-extern char config_shading[128];
-extern char config_shading_mode[16];
-extern char config_separator[8];
-extern float config_depth;
-extern int depth_user_set;
-extern char config_logo_outer[32];
-extern char config_logo_inner[32];
-extern char extra_disks[MAX_EXTRA_DISKS][128];
-extern int extra_disk_count;
-extern enum v_alignment config_v_alignment;
-extern enum h_alignment config_h_alignment;
-extern float light_x;
-extern float light_y;
-extern float light_z;
-
-// Backward-compatibility functions
-void config_defaults(void);
-void load_config(void);
 
 #endif // FETCH_CONFIG_H

@@ -50,19 +50,7 @@ extern float zbuf[SUB_H][SUB_W];
 extern float lumbuf[SUB_H][SUB_W];
 extern int colorbuf[SUB_H][SUB_W];
 
-// External logo and layout state consumed by build_points() and clear_buf()
-// (Until Phase 2 extraction of logo and config modules)
-extern int logo_rows;
-extern int logo_cols;
-extern int logo_has_ansi;
-extern int logo_cell_counts[MAX_LOGO_ROWS];
-extern char logo_cells[MAX_LOGO_ROWS][MAX_LOGO_COLS][5];
-extern int logo_cell_color[MAX_LOGO_ROWS][MAX_LOGO_COLS];
-
-extern float size_scale;
-extern float config_depth;
-extern int depth_user_set;
-extern int config_solid_edges;
+// External layout state consumed by clear_buf()
 extern int render_height;
 
 // Logo struct for clean/decoupled renderer calls
@@ -78,7 +66,7 @@ typedef struct {
 // Configuration struct for clean/decoupled renderer calls
 typedef struct {
   float size_scale;
-  float *config_depth;
+  const float *config_depth;
   int depth_user_set;
   int solid_edges;
 } renderer_config_t;
@@ -104,10 +92,7 @@ void clear_buf(void);
 const char *cell_glyph(int row, int col, int smax, int *color_out);
 
 // Build 3D point cloud using decoupled logo and config descriptors
-void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg);
-
-// Build 3D point cloud from global logo and config state (backward-compatible)
-void build_points(void);
+void renderer_build_points(const renderer_logo_t *logo, const renderer_config_t *cfg);
 
 // Pre-compute Blinn-Phong half-vector (view direction is constant (0,0,-1))
 void render_compute_half_vector(float lx, float ly, float lz,

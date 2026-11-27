@@ -136,16 +136,16 @@ static void test_renderer_baseline(void) {
     TEST_ASSERT(select_shading("invalid_mode", NULL) == 0, "select_shading rejects unknown mode");
 
     // Logo loading & point cloud generation
-    load_default_logo();
-    TEST_ASSERT(logo_rows == 18, "Default Gentoo logo has 18 rows");
-    process_logo();
-    TEST_ASSERT(logo_cols > 20, "Default Gentoo logo has columns > 20");
+    logo_load_default(&g_logo);
+    TEST_ASSERT(g_logo.rows == 18, "Default Gentoo logo has 18 rows");
+    logo_process(&g_logo);
+    TEST_ASSERT(g_logo.cols > 20, "Default Gentoo logo has columns > 20");
 
     // Reset shading to ascii before building points
     select_shading("ascii", NULL);
-    size_scale = 1.0f;
-    config_depth = 1.0f;
-    depth_user_set = 1;
+    g_config.size_scale = 1.0f;
+    g_config.config_depth = 1.0f;
+    g_config.depth_user_set = 1;
 
     build_points();
     TEST_ASSERT(POINT_COUNT > 100, "Point cloud generated points > 100");
@@ -225,8 +225,8 @@ static void test_layout_sizing(void) {
     TEST_ASSERT(render_height >= 20, "Zero terminal size falls back to safe default height");
 
     // Test alignment calculations
-    config_v_alignment = V_ALIGN_CENTER;
-    config_h_alignment = V_ALIGN_CENTER;
+    g_config.config_v_alignment = V_ALIGN_CENTER;
+    g_config.config_h_alignment = H_ALIGN_CENTER;
     term_rows = 40;
     term_cols = 120;
     render_height = 30;
@@ -301,38 +301,42 @@ static void test_config_baseline(void) {
     setenv("HOME", ".", 1);
     #endif
 
-    config_defaults();
-    load_config();
+    config_init_defaults(&g_config);
+    {
+        char cfg_path[512];
+        config_get_default_path(cfg_path, sizeof(cfg_path));
+        config_load_file(&g_config, cfg_path);
+    }
 
     // Verify fields enabled and order
-    TEST_ASSERT(field_count == 6, "Parses exactly 6 active fields");
-    TEST_ASSERT(field_order[0] == F_OS, "Field 0 is OS");
-    TEST_ASSERT(field_order[1] == F_CPU, "Field 1 is CPU");
-    TEST_ASSERT(field_order[2] == F_GPU, "Field 2 is GPU");
-    TEST_ASSERT(field_order[3] == F_MEMORY, "Field 3 is Memory");
-    TEST_ASSERT(field_order[4] == F_SWAP, "Field 4 is Swap");
-    TEST_ASSERT(field_order[5] == F_DISK, "Field 5 is Disk");
-    TEST_ASSERT(field_enabled[F_KERNEL] == 0, "Unlisted field (Kernel) is disabled");
+    TEST_ASSERT(g_config.field_count == 6, "Parses exactly 6 active fields");
+    TEST_ASSERT(g_config.field_order[0] == F_OS, "Field 0 is OS");
+    TEST_ASSERT(g_config.field_order[1] == F_CPU, "Field 1 is CPU");
+    TEST_ASSERT(g_config.field_order[2] == F_GPU, "Field 2 is GPU");
+    TEST_ASSERT(g_config.field_order[3] == F_MEMORY, "Field 3 is Memory");
+    TEST_ASSERT(g_config.field_order[4] == F_SWAP, "Field 4 is Swap");
+    TEST_ASSERT(g_config.field_order[5] == F_DISK, "Field 5 is Disk");
+    TEST_ASSERT(g_config.field_enabled[F_KERNEL] == 0, "Unlisted field (Kernel) is disabled");
 
     // Verify appearance settings
-    TEST_ASSERT(strcmp(label_color, "36") == 0, "label_color=cyan parsed to ANSI 36 (hint stripped)");
-    TEST_ASSERT(strcmp(config_separator, "─") == 0, "separator=─ parsed cleanly");
-    TEST_ASSERT(config_box == 1, "box=1 enabled border box");
-    TEST_ASSERT(fabsf(config_speed - 1.5f) < 0.01f, "speed=1.5 parsed accurately");
-    TEST_ASSERT(fabsf(size_scale - 1.2f) < 0.01f, "size=1.2 parsed accurately");
-    TEST_ASSERT(fabsf(config_depth - 2.0f) < 0.01f, "depth=2.0 parsed accurately");
-    TEST_ASSERT(config_spin_x == 0 && config_spin_y == 1, "spin=y locks rotation to Y axis");
-    TEST_ASSERT(strcmp(config_shading_mode, "blocks") == 0, "shading_mode=blocks parsed");
-    TEST_ASSERT(strcmp(config_shading, ".,-~:;=!*#$@") == 0, "shading ramp string parsed without trimming");
+    TEST_ASSERT(strcmp(g_config.label_color, "36") == 0, "label_color=cyan parsed to ANSI 36 (hint stripped)");
+    TEST_ASSERT(strcmp(g_config.config_separator, "─") == 0, "separator=─ parsed cleanly");
+    TEST_ASSERT(g_config.config_box == 1, "box=1 enabled border box");
+    TEST_ASSERT(fabsf(g_config.config_speed - 1.5f) < 0.01f, "speed=1.5 parsed accurately");
+    TEST_ASSERT(fabsf(g_config.size_scale - 1.2f) < 0.01f, "size=1.2 parsed accurately");
+    TEST_ASSERT(fabsf(g_config.config_depth - 2.0f) < 0.01f, "depth=2.0 parsed accurately");
+    TEST_ASSERT(g_config.config_spin_x == 0 && g_config.config_spin_y == 1, "spin=y locks rotation to Y axis");
+    TEST_ASSERT(strcmp(g_config.config_shading_mode, "blocks") == 0, "shading_mode=blocks parsed");
+    TEST_ASSERT(strcmp(g_config.config_shading, ".,-~:;=!*#$@") == 0, "shading ramp string parsed without trimming");
 
     // Verify extra disks
-    TEST_ASSERT(extra_disk_count == 2, "extra_disks parsed 2 additional mount points");
-    TEST_ASSERT(strcmp(extra_disks[0], "/home/data") == 0, "extra_disks[0] is /home/data");
-    TEST_ASSERT(strcmp(extra_disks[1], "/mnt/backup") == 0, "extra_disks[1] is /mnt/backup");
+    TEST_ASSERT(g_config.extra_disk_count == 2, "extra_disks parsed 2 additional mount points");
+    TEST_ASSERT(strcmp(g_config.extra_disks[0], "/home/data") == 0, "extra_disks[0] is /home/data");
+    TEST_ASSERT(strcmp(g_config.extra_disks[1], "/mnt/backup") == 0, "extra_disks[1] is /mnt/backup");
 
     // Verify alignments
-    TEST_ASSERT(config_v_alignment == V_ALIGN_BOTTOM, "v_alignment=bottom parsed");
-    TEST_ASSERT(config_h_alignment == H_ALIGN_RIGHT, "h_alignment=right parsed");
+    TEST_ASSERT(g_config.config_v_alignment == V_ALIGN_BOTTOM, "v_alignment=bottom parsed");
+    TEST_ASSERT(g_config.config_h_alignment == H_ALIGN_RIGHT, "h_alignment=right parsed");
 
     // Clean up
     #ifndef _WIN32
@@ -468,12 +472,11 @@ static void test_custom_logo_baseline(void) {
     setenv("HOME", ".", 1);
     #endif
 
-    logo_rows = 0;
-    file_distro[0] = '\0';
-    int loaded = load_logo_file();
-    TEST_ASSERT(loaded == 1, "load_logo_file successfully loads custom logo");
-    TEST_ASSERT(strcmp(file_distro, "arch") == 0, "Extracts '# distro: arch' header");
-    TEST_ASSERT(logo_rows == 6, "Logo loads exactly 6 rows of art");
+    logo_init(&g_logo);
+    int loaded = logo_load_file(&g_logo, NULL);
+    TEST_ASSERT(loaded == 1, "logo_load_file successfully loads custom logo");
+    TEST_ASSERT(strcmp(g_logo.distro, "arch") == 0, "Extracts '# distro: arch' header");
+    TEST_ASSERT(g_logo.rows == 6, "Logo loads exactly 6 rows of art");
 
     // Clean up
     #ifndef _WIN32

@@ -33,30 +33,21 @@
 // Global logo instance
 fetch_logo_t g_logo;
 
-// Backward-compatibility global variables
-char logo_data[MAX_LOGO_ROWS][512];
-char logo_cells[MAX_LOGO_ROWS][MAX_LOGO_COLS][5];
-int logo_cell_color[MAX_LOGO_ROWS][MAX_LOGO_COLS];
-int logo_cell_counts[MAX_LOGO_ROWS];
-int logo_rows = 0;
-int logo_cols = 0;
-int logo_has_ansi = 0;
-char file_distro[64] = "";
-char distro_id_like[64] = "";
-const char *color_outer = "\033[1;35m";
-const char *color_inner = "\033[1;37m";
-#if defined(__GNUC__) || defined(__clang__)
-#define FETCH_WEAK __attribute__((weak))
-#else
-#define FETCH_WEAK
-#endif
-
 #ifdef _WIN32
 #include <windows.h>
-FETCH_WEAK int platform_run_command(const char *cmd, char *out, size_t outsz, unsigned int timeout_ms);
 #endif
 
-FETCH_WEAK void platform_get_logo_path(char *out, size_t outsz);
+#if defined(__GNUC__) || defined(__clang__)
+#ifdef _WIN32
+__attribute__((weak)) int platform_run_command(const char *cmd, char *out, size_t outsz, unsigned int timeout_ms);
+#endif
+__attribute__((weak)) void platform_get_logo_path(char *out, size_t outsz);
+#elif !defined(FETCH_NO_PLATFORM)
+#ifdef _WIN32
+int platform_run_command(const char *cmd, char *out, size_t outsz, unsigned int timeout_ms);
+#endif
+void platform_get_logo_path(char *out, size_t outsz);
+#endif
 
 static const char *gentoo_ascii[] = {
     "         -/oyddmdhs+:.            ",
@@ -134,44 +125,6 @@ void logo_init(fetch_logo_t *logo) {
   memset(logo, 0, sizeof(*logo));
 }
 
-void logo_sync_to_globals(const fetch_logo_t *logo) {
-  if (!logo) return;
-  logo_rows = logo->rows;
-  logo_cols = logo->cols;
-  logo_has_ansi = logo->has_ansi;
-  for (int r = 0; r < MAX_LOGO_ROWS; r++) {
-    logo_cell_counts[r] = logo->cell_counts[r];
-    memcpy(logo_data[r], logo->data[r], sizeof(logo_data[r]));
-    for (int c = 0; c < MAX_LOGO_COLS; c++) {
-      memcpy(logo_cells[r][c], logo->cells[r][c], sizeof(logo_cells[r][c]));
-      logo_cell_color[r][c] = logo->cell_color[r][c];
-    }
-  }
-  strncpy(file_distro, logo->distro, sizeof(file_distro) - 1);
-  file_distro[sizeof(file_distro) - 1] = '\0';
-  strncpy(distro_id_like, logo->distro_id_like, sizeof(distro_id_like) - 1);
-  distro_id_like[sizeof(distro_id_like) - 1] = '\0';
-}
-
-void logo_sync_from_globals(fetch_logo_t *logo) {
-  if (!logo) return;
-  logo->rows = logo_rows;
-  logo->cols = logo_cols;
-  logo->has_ansi = logo_has_ansi;
-  for (int r = 0; r < MAX_LOGO_ROWS; r++) {
-    logo->cell_counts[r] = logo_cell_counts[r];
-    memcpy(logo->data[r], logo_data[r], sizeof(logo->data[r]));
-    for (int c = 0; c < MAX_LOGO_COLS; c++) {
-      memcpy(logo->cells[r][c], logo_cells[r][c], sizeof(logo->cells[r][c]));
-      logo->cell_color[r][c] = logo_cell_color[r][c];
-    }
-  }
-  strncpy(logo->distro, file_distro, sizeof(logo->distro) - 1);
-  logo->distro[sizeof(logo->distro) - 1] = '\0';
-  strncpy(logo->distro_id_like, distro_id_like, sizeof(logo->distro_id_like) - 1);
-  logo->distro_id_like[sizeof(logo->distro_id_like) - 1] = '\0';
-}
-
 void logo_load_default(fetch_logo_t *logo) {
   if (!logo) return;
   logo_load_builtin(logo, "gentoo");
@@ -179,16 +132,35 @@ void logo_load_default(fetch_logo_t *logo) {
 
 void logo_get_default_path(char *out, size_t outsz) {
   if (!out || outsz == 0) return;
+#if defined(__GNUC__) || defined(__clang__)
   if (platform_get_logo_path) {
     platform_get_logo_path(out, outsz);
     if (out[0]) return;
   }
+#elif !defined(FETCH_NO_PLATFORM)
+  platform_get_logo_path(out, outsz);
+  if (out[0]) return;
+#endif
+#ifdef _WIN32
+  const char *appdata = getenv("APPDATA");
+  if (appdata && appdata[0]) {
+    snprintf(out, outsz, "%s/fetch/logo.txt", appdata);
+    return;
+  }
+#endif
   const char *home = getenv("HOME");
   if (home && home[0]) {
     snprintf(out, outsz, "%s/.config/fetch/logo.txt", home);
-  } else {
-    out[0] = '\0';
+    return;
   }
+#ifdef _WIN32
+  const char *userprofile = getenv("USERPROFILE");
+  if (userprofile && userprofile[0]) {
+    snprintf(out, outsz, "%s/.config/fetch/logo.txt", userprofile);
+    return;
+  }
+#endif
+  out[0] = '\0';
 }
 
 int logo_load_file(fetch_logo_t *logo, const char *path) {
@@ -328,7 +300,7 @@ static int run_fastfetch_logo_win(const char *ff_name, char *out, size_t outsz, 
   size_t pos = 0;
   cmd_w[0] = L'\0';
   if (!append_quoted_win32_arg(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, exe_path) ||
-      !append_wstr(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, L" -c none -l ") ||
+      !append_wstr(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, L" --show-errors -c none -l ") ||
       !append_quoted_win32_arg(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, w_name) ||
       !append_wstr(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, L" -s break --pipe false")) {
     return -1;
@@ -348,25 +320,19 @@ static int run_fastfetch_logo_win(const char *ff_name, char *out, size_t outsz, 
     return -1;
   }
 
-  HANDLE hNull = CreateFileW(L"NUL", GENERIC_WRITE,
-                             FILE_SHARE_READ | FILE_SHARE_WRITE,
-                             &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-
   STARTUPINFOW si;
   ZeroMemory(&si, sizeof(si));
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdInput = INVALID_HANDLE_VALUE;
   si.hStdOutput = hWrite;
-  si.hStdError = (hNull != INVALID_HANDLE_VALUE) ? hNull : INVALID_HANDLE_VALUE;
+  si.hStdError = hWrite;
 
   PROCESS_INFORMATION pi;
   ZeroMemory(&pi, sizeof(pi));
   BOOL ok = CreateProcessW(exe_path, cmd_w, NULL, NULL, TRUE,
                            CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
   CloseHandle(hWrite);
-  if (hNull != INVALID_HANDLE_VALUE)
-    CloseHandle(hNull);
   if (!ok) {
     CloseHandle(hRead);
     return -1;
@@ -531,17 +497,13 @@ static int load_logo_ff_colored(fetch_logo_t *logo, const char *name) {
   }
   if (pid == 0) {
     close(output[0]);
-    if (dup2(output[1], STDOUT_FILENO) < 0)
+    if (dup2(output[1], STDOUT_FILENO) < 0 || dup2(output[1], STDERR_FILENO) < 0)
       _exit(127);
-    if (output[1] != STDOUT_FILENO)
+    if (output[1] != STDOUT_FILENO && output[1] != STDERR_FILENO)
       close(output[1]);
-    int null_fd = open("/dev/null", O_WRONLY);
-    if (null_fd < 0 || dup2(null_fd, STDERR_FILENO) < 0)
-      _exit(127);
-    if (null_fd != STDERR_FILENO)
-      close(null_fd);
-    char *const args[] = {"fastfetch", "-c", "none", "-l", (char *)ff_name,
-                          "-s", "break", "--pipe", "false", NULL};
+    char *const args[] = {"fastfetch", "--show-errors", "-c", "none", "-l",
+                          (char *)ff_name, "-s", "break", "--pipe", "false",
+                          NULL};
     execvp(args[0], args);
     _exit(127);
   }
@@ -618,7 +580,16 @@ static int load_logo_ff_plain(fetch_logo_t *logo, const char *name) {
     ff_name = "win10";
 
 #ifdef _WIN32
+#if !defined(__GNUC__) && !defined(__clang__) && defined(FETCH_NO_PLATFORM)
+  (void)logo;
+  (void)ff_name;
+  return 0;
+#else
+#if defined(__GNUC__) || defined(__clang__)
   if (platform_run_command) {
+#else
+  {
+#endif
     char out_buf[65536] = "";
     int status = platform_run_command("fastfetch -c none --print-logos", out_buf, sizeof(out_buf), 2500);
     if (status != 0 || out_buf[0] == '\0')
@@ -675,6 +646,7 @@ static int load_logo_ff_plain(fetch_logo_t *logo, const char *name) {
     return logo->rows > 0;
   }
   return 0;
+#endif
 #else
   FILE *fp = popen("fastfetch -c none --print-logos 2>/dev/null", "r");
   if (!fp)
@@ -736,11 +708,6 @@ int logo_load_fastfetch(fetch_logo_t *logo, const char *name) {
   return load_logo_ff_plain(logo, name);
 }
 
-static int logo_append_escape_digit(int number, char digit) {
-  int value = digit - '0';
-  return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
-}
-
 void logo_process_row(fetch_logo_t *logo, int row) {
   if (!logo || row < 0 || row >= logo->rows) return;
   const char *p = logo->data[row];
@@ -754,7 +721,7 @@ void logo_process_row(fetch_logo_t *logo, int row) {
       int num = 0, has_num = 0;
       while (p[i] && ((p[i] >= '0' && p[i] <= '9') || p[i] == ';')) {
         if (p[i] >= '0' && p[i] <= '9') {
-          num = logo_append_escape_digit(num, p[i]);
+          num = append_escape_digit(num, p[i]);
           has_num = 1;
         } else if (p[i] == ';') {
           if (has_num && ((num >= 30 && num <= 37) || num == 39 ||
@@ -927,9 +894,9 @@ static int detect_distro_fastfetch(char *out, int maxlen) {
           if (q1) {
             q1++;
             char *q2 = strchr(q1, '"');
-            if (q2 && q2 - q1 > 0 && q2 - q1 < (int)sizeof(distro_id_like)) {
-              memcpy(distro_id_like, q1, q2 - q1);
-              distro_id_like[q2 - q1] = '\0';
+            if (q2 && q2 - q1 > 0 && q2 - q1 < (int)sizeof(g_logo.distro_id_like)) {
+              memcpy(g_logo.distro_id_like, q1, q2 - q1);
+              g_logo.distro_id_like[q2 - q1] = '\0';
             }
           }
         }
@@ -950,7 +917,7 @@ static int detect_distro_os_release(char *out, int maxlen) {
     if (!found_id && strncmp(buf, "ID=", 3) == 0) {
       found_id = parse_os_release_val(buf, 3, out, maxlen);
     } else if (strncmp(buf, "ID_LIKE=", 8) == 0) {
-      parse_os_release_val(buf, 8, distro_id_like, sizeof(distro_id_like));
+      parse_os_release_val(buf, 8, g_logo.distro_id_like, sizeof(g_logo.distro_id_like));
     }
   }
   fclose(fp);
@@ -960,6 +927,7 @@ static int detect_distro_os_release(char *out, int maxlen) {
 
 int logo_detect_distro(char *out, size_t maxlen) {
   if (!out || maxlen == 0) return 0;
+  g_logo.distro_id_like[0] = '\0';
 #ifdef _WIN32
   strncpy(out, "windows", maxlen - 1);
   out[maxlen - 1] = '\0';
@@ -985,44 +953,4 @@ int logo_detect_distro(char *out, size_t maxlen) {
     return 1;
   return detect_distro_os_release(out, maxlen);
 #endif
-}
-
-// Backward-compatibility functions
-void load_default_logo(void) {
-  logo_load_default(&g_logo);
-  logo_sync_to_globals(&g_logo);
-}
-
-int load_logo_file(void) {
-  logo_sync_from_globals(&g_logo);
-  int res = logo_load_file(&g_logo, NULL);
-  logo_sync_to_globals(&g_logo);
-  return res;
-}
-
-int load_logo_fastfetch(const char *name) {
-  logo_sync_from_globals(&g_logo);
-  int res = logo_load_fastfetch(&g_logo, name);
-  logo_sync_to_globals(&g_logo);
-  return res;
-}
-
-void process_logo_row(int row) {
-  logo_sync_from_globals(&g_logo);
-  logo_process_row(&g_logo, row);
-  logo_sync_to_globals(&g_logo);
-}
-
-void process_logo(void) {
-  logo_sync_from_globals(&g_logo);
-  logo_process(&g_logo);
-  logo_sync_to_globals(&g_logo);
-}
-
-void set_distro_colors(const char *distro) {
-  logo_set_distro_colors(distro, &color_outer, &color_inner);
-}
-
-int detect_distro(char *out, int maxlen) {
-  return logo_detect_distro(out, maxlen);
 }

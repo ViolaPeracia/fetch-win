@@ -103,6 +103,7 @@ void platform_get_logo_path(char *out, size_t outsz);
  */
 int platform_detect_os_id(char *out, size_t outsz);
 
+#ifdef _WIN32
 /* --- System Information Gathers --- */
 
 typedef void (*platform_emit_info_cb)(const char *label, const char *fmt, ...);
@@ -143,6 +144,7 @@ void platform_gather_powerprofile(char *out, size_t outsz);
  * Invalidate cached static system information, allowing refresh on next query.
  */
 void platform_invalidate_info_cache(void);
+#endif /* _WIN32 */
 
 #ifdef FETCH_TESTING
 /* --- Test Control Helpers (guarded for test harness only) --- */
