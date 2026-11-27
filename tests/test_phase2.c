@@ -114,26 +114,38 @@ static void test_config_line_parsing(void) {
     config_parse_line(&cfg, "label_color=95 (bright magenta)");
     TEST_ASSERT(strcmp(cfg.label_color, "95") == 0, "label_color=95 parsed raw number with hint stripped");
 
-    // Setting: height with clamping to MAX_HEIGHT
+    // Setting: height with strict validation (invalid values do not overwrite)
     config_parse_line(&cfg, "height=45 (override)");
     TEST_ASSERT(cfg.config_height == 45, "height=45 parsed with hint stripped");
 
     config_parse_line(&cfg, "height=999");
-    TEST_ASSERT(cfg.config_height == MAX_HEIGHT, "height exceeding MAX_HEIGHT is clamped to MAX_HEIGHT");
+    TEST_ASSERT(cfg.config_height == 45, "height exceeding MAX_HEIGHT is rejected without overwriting");
+    config_parse_line(&cfg, "height=0");
+    TEST_ASSERT(cfg.config_height == 45, "height=0 is rejected without overwriting");
+    config_parse_line(&cfg, "height=abc");
+    TEST_ASSERT(cfg.config_height == 45, "height=abc is rejected without overwriting");
 
-    // Setting: size with clamping [0.5, 5.0]
+    // Setting: size with strict validation [0.5, 5.0]
     config_parse_line(&cfg, "size=2.5 (scale factor)");
     TEST_ASSERT(fabsf(cfg.size_scale - 2.5f) < 0.001f, "size=2.5 parsed with hint stripped");
 
     config_parse_line(&cfg, "size=0.1");
-    TEST_ASSERT(fabsf(cfg.size_scale - 0.5f) < 0.001f, "size < 0.5 clamped to 0.5");
+    TEST_ASSERT(fabsf(cfg.size_scale - 2.5f) < 0.001f, "size < 0.5 rejected without overwriting");
 
     config_parse_line(&cfg, "size=10.0");
-    TEST_ASSERT(fabsf(cfg.size_scale - 5.0f) < 0.001f, "size > 5.0 clamped to 5.0");
+    TEST_ASSERT(fabsf(cfg.size_scale - 2.5f) < 0.001f, "size > 5.0 rejected without overwriting");
 
-    // Setting: speed
+    config_parse_line(&cfg, "size=nan");
+    TEST_ASSERT(fabsf(cfg.size_scale - 2.5f) < 0.001f, "size=nan rejected without overwriting");
+
+    // Setting: speed (sets config_speed_set only on valid values)
+    config_parse_line(&cfg, "speed=1junk");
+    TEST_ASSERT(cfg.config_speed_set == 0 && fabsf(cfg.config_speed - 0.0f) < 0.001f,
+                "invalid speed does not set config_speed_set or overwrite default");
+
     config_parse_line(&cfg, "speed=1.75 (multiplier)");
-    TEST_ASSERT(fabsf(cfg.config_speed - 1.75f) < 0.001f, "speed=1.75 parsed with hint stripped");
+    TEST_ASSERT(cfg.config_speed_set == 1 && fabsf(cfg.config_speed - 1.75f) < 0.001f,
+                "speed=1.75 parsed with hint stripped and sets config_speed_set");
 
     // Setting: spin
     config_parse_line(&cfg, "spin=x");
@@ -165,22 +177,66 @@ static void test_config_line_parsing(void) {
     config_parse_line(&cfg, "separator=(:)");
     TEST_ASSERT(strcmp(cfg.config_separator, "(:)") == 0, "separator keeps freeform text including parenthesis");
 
-    // Setting: depth with clamping [0.1, 10.0]
+    // Setting: depth with strict validation [0.1, 10.0]
+    config_parse_line(&cfg, "depth=inf");
+    TEST_ASSERT(cfg.depth_user_set == 0 && fabsf(cfg.config_depth - 1.0f) < 0.001f,
+                "depth=inf rejected without setting depth_user_set");
+
     config_parse_line(&cfg, "depth=3.0");
     TEST_ASSERT(fabsf(cfg.config_depth - 3.0f) < 0.001f && cfg.depth_user_set == 1, "depth=3.0 sets depth and depth_user_set");
 
     config_parse_line(&cfg, "depth=0.01");
-    TEST_ASSERT(fabsf(cfg.config_depth - 0.1f) < 0.001f, "depth < 0.1 clamped to 0.1");
+    TEST_ASSERT(fabsf(cfg.config_depth - 3.0f) < 0.001f, "depth < 0.1 rejected without overwriting");
 
     config_parse_line(&cfg, "depth=25.0");
-    TEST_ASSERT(fabsf(cfg.config_depth - 10.0f) < 0.001f, "depth > 10.0 clamped to 10.0");
+    TEST_ASSERT(fabsf(cfg.config_depth - 3.0f) < 0.001f, "depth > 10.0 rejected without overwriting");
 
-    // Setting: logo_outer and logo_inner
+    // Setting: show_title & solid_edges
+    config_parse_line(&cfg, "show_title=0");
+    TEST_ASSERT(cfg.config_show_title == 0, "show_title=0 disables title");
+    config_parse_line(&cfg, "show_title=true");
+    TEST_ASSERT(cfg.config_show_title == 1, "show_title=true enables title");
+    config_parse_line(&cfg, "show_title=false");
+    TEST_ASSERT(cfg.config_show_title == 0, "show_title=false disables title");
+    config_parse_line(&cfg, "show_title=1");
+    TEST_ASSERT(cfg.config_show_title == 1, "show_title=1 enables title");
+
+    config_parse_line(&cfg, "solid_edges=1");
+    TEST_ASSERT(cfg.config_solid_edges == 1, "solid_edges=1 enables solid_edges");
+    config_parse_line(&cfg, "solid_edges=false");
+    TEST_ASSERT(cfg.config_solid_edges == 0, "solid_edges=false disables solid_edges");
+    config_parse_line(&cfg, "solid_edges=true");
+    TEST_ASSERT(cfg.config_solid_edges == 1, "solid_edges=true enables solid_edges");
+    config_parse_line(&cfg, "solid_edges=0");
+    TEST_ASSERT(cfg.config_solid_edges == 0, "solid_edges=0 disables solid_edges");
+
+    // Setting: label_color, logo_outer, logo_inner validation
+    config_parse_line(&cfg, "label_color=38;5;123");
+    TEST_ASSERT(strcmp(cfg.label_color, "38;5;123") == 0, "label_color accepts numeric 38;5;123");
+    config_parse_line(&cfg, "label_color=31J");
+    TEST_ASSERT(strcmp(cfg.label_color, "38;5;123") == 0, "label_color rejects invalid '31J' keeping prior");
+    config_parse_line(&cfg, "label_color=31\033]52;c;YQ==\x07");
+    TEST_ASSERT(strcmp(cfg.label_color, "38;5;123") == 0, "label_color keeps prior on control payload");
+    config_parse_line(&cfg, "label_color=99999999999999999999");
+    TEST_ASSERT(strcmp(cfg.label_color, "38;5;123") == 0, "label_color rejects oversized string keeping prior");
+    config_parse_line(&cfg, "label_color=");
+    TEST_ASSERT(strcmp(cfg.label_color, "38;5;123") == 0, "label_color rejects empty string keeping prior");
+
     config_parse_line(&cfg, "logo_outer=cyan");
     TEST_ASSERT(strcmp(cfg.config_logo_outer, "\033[1;36m") == 0, "logo_outer=cyan produces bold cyan SGR");
+    config_parse_line(&cfg, "logo_outer=38;5;123");
+    TEST_ASSERT(strcmp(cfg.config_logo_outer, "\033[1;38;5;123m") == 0, "logo_outer accepts 38;5;123");
+    config_parse_line(&cfg, "logo_outer=31J");
+    TEST_ASSERT(strcmp(cfg.config_logo_outer, "\033[1;38;5;123m") == 0, "logo_outer rejects invalid '31J' keeping prior");
+    config_parse_line(&cfg, "logo_outer=99999999999999999999999999999999");
+    TEST_ASSERT(strcmp(cfg.config_logo_outer, "\033[1;38;5;123m") == 0, "logo_outer rejects oversized keeping prior");
 
     config_parse_line(&cfg, "logo_inner=33");
     TEST_ASSERT(strcmp(cfg.config_logo_inner, "\033[1;33m") == 0, "logo_inner=33 produces custom ANSI SGR");
+    config_parse_line(&cfg, "logo_inner=38;5;123");
+    TEST_ASSERT(strcmp(cfg.config_logo_inner, "\033[1;38;5;123m") == 0, "logo_inner accepts 38;5;123");
+    config_parse_line(&cfg, "logo_inner=");
+    TEST_ASSERT(strcmp(cfg.config_logo_inner, "\033[1;38;5;123m") == 0, "logo_inner rejects empty keeping prior");
 
     // Setting: light presets
     config_parse_line(&cfg, "light=front");
@@ -371,6 +427,14 @@ static void test_logo_ansi_extraction(void) {
     TEST_ASSERT(logo.cols == 2, "2 UTF-8 characters parsed to 2 visible columns");
     TEST_ASSERT(strcmp(logo.cells[0][0], "\xe2\x96\x88") == 0, "Full block U+2588 codepoint preserved");
     TEST_ASSERT(logo.cell_color[0][0] == 32, "Full block cell color is 32 (Green)");
+
+    // Huge SGR digit run must not overflow and must still produce cell 'X'
+    logo_init(&logo);
+    strcpy(logo.data[0], "\033[99999999999999999999mX");
+    logo.rows = 1;
+    logo_process(&logo);
+    TEST_ASSERT(logo.cell_counts[0] == 1, "Huge SGR digit run produces 1 visible cell");
+    TEST_ASSERT(strcmp(logo.cells[0][0], "X") == 0, "Huge SGR digit run produces cell 'X'");
 }
 
 // -------------------------------------------------------------
@@ -545,6 +609,20 @@ static void test_separators_and_custom_fields(void) {
     TEST_ASSERT(cfg2.field_order[1] == field_order[1], "cfg2.field_order[1] synced from global");
     TEST_ASSERT(strcmp(cfg2.custom_label[0], "Pronouns") == 0, "cfg2.custom_label[0] synced from global");
     TEST_ASSERT(strcmp(cfg2.custom_value[0], "he/him") == 0, "cfg2.custom_value[0] synced from global");
+
+    // 13. custom_Test= strips OSC/control chars while preserving UTF-8 and SGR
+    fetch_config_t cfg_san;
+    config_init_defaults(&cfg_san);
+    for (int i = 0; i < F_COUNT; i++) cfg_san.field_enabled[i] = 0;
+    cfg_san.field_count = 0;
+    rc = config_parse_line(&cfg_san,
+                           "custom_Test=\xC3\xA9\xE2\x96\x88\033[31mvis\033[0m\033]52;c;YQ==\x07\r");
+    TEST_ASSERT(rc == 1, "custom_Test= with control chars is accepted and sanitized");
+    TEST_ASSERT(strstr(cfg_san.custom_value[0], "\xC3\xA9\xE2\x96\x88\033[31mvis\033[0m") != NULL &&
+                strstr(cfg_san.custom_value[0], "\033]") == NULL &&
+                strchr(cfg_san.custom_value[0], '\x07') == NULL &&
+                strchr(cfg_san.custom_value[0], '\r') == NULL,
+                "custom_Test= strips OSC/CR while preserving UTF-8 and SGR");
 }
 
 // -------------------------------------------------------------

@@ -354,6 +354,8 @@ depth=1.0
 height=0
 shading_mode=ascii
 box=false
+# show_title=1
+# solid_edges=0
 ```
 
 Command-line flags (such as `--speed`, `--size`, `--depth`, `--box`, `--shading-mode`) take precedence over settings defined in the configuration file.
@@ -488,8 +490,8 @@ The POSIX platform backend (`src/platform/platform_posix.c`) and build rules are
 | `--box` | Draw a border box around the info block |
 | `--no-info` | Just the logo, no system info |
 | `--no-color` | Disable coloring |
-| `--frames <n>` | Stop after n frames (default 2000) |
-| `--infinite` | Run forever (until keypress or Ctrl-C) |
+| `--frames <n>` | Stop after n frames (default: run forever) |
+| `--infinite` | Run forever (compatibility alias; now default) |
 | `--shading-mode <mode>` | `ascii` (default), or opt into sub-cell blocks with `sextants` (2x3) or `blocks` (2x2) |
 | `--shading-chars <str>` | Custom shading ramp, supports UTF-8 |
 | `-h`, `--help` | Show help |

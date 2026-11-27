@@ -272,7 +272,8 @@ static void test_disk(void) {
     platform_gather_disk("/", disk, sizeof(disk));
     TEST_ASSERT(disk[0] != '\0', "Default disk collection ('/') must return non-empty metrics");
     TEST_ASSERT(is_valid_utf8(disk), "Disk string must be valid UTF-8");
-    TEST_ASSERT(strstr(disk, "GiB") != NULL, "Disk metrics must be formatted in GiB");
+    TEST_ASSERT(strstr(disk, "GiB") != NULL || strstr(disk, "TiB") != NULL,
+                "Disk metrics must be formatted in GiB or TiB");
     TEST_ASSERT(strchr(disk, '%') != NULL, "Disk metrics must include percentage");
 
     /* Explicit C: drive */
@@ -280,6 +281,15 @@ static void test_disk(void) {
     platform_gather_disk("C:", disk_c, sizeof(disk_c));
     TEST_ASSERT(disk_c[0] != '\0', "Explicit 'C:' drive collection must succeed");
     TEST_ASSERT(is_valid_utf8(disk_c), "Explicit 'C:' drive string must be valid UTF-8");
+
+    /* Explicit C:\ drive */
+    char disk_c_bs[256] = "";
+    platform_gather_disk("C:\\", disk_c_bs, sizeof(disk_c_bs));
+    TEST_ASSERT(disk_c_bs[0] != '\0', "Explicit 'C:\\' drive collection must succeed");
+    TEST_ASSERT(is_valid_utf8(disk_c_bs), "Explicit 'C:\\' drive string must be valid UTF-8");
+    TEST_ASSERT(strstr(disk_c_bs, "GiB") != NULL || strstr(disk_c_bs, "TiB") != NULL,
+                "'C:\\' disk metrics must be formatted in GiB or TiB");
+    TEST_ASSERT(strchr(disk_c_bs, '%') != NULL, "'C:\\' disk metrics must include percentage");
 
     /* Non-existent drive: MUST gracefully omit and not crash */
     char disk_bad[256] = "INITIAL";

@@ -111,6 +111,7 @@ static void add_line(const char *line) {
     return;
   strncpy(fetch_lines[fetch_line_count], line, MAX_LINE_LEN - 1);
   fetch_lines[fetch_line_count][MAX_LINE_LEN - 1] = '\0';
+  sanitize_text(fetch_lines[fetch_line_count]);
   fetch_line_count++;
 }
 
@@ -129,6 +130,7 @@ static void add_info(const char *label, const char *fmt, ...) {
   char line[MAX_LINE_LEN];
   snprintf(line, sizeof(line), "\033[1;%sm%s\033[0m: %s", label_color, label,
            val);
+  sanitize_text(line);
 
   // Refresh tick: replace the field's line in place. Initial pass: always
   // append a new line (so gathers that emit multiple rows, like multi-GPU,
@@ -149,6 +151,8 @@ static void add_info(const char *label, const char *fmt, ...) {
     fetch_lines[idx][MAX_LINE_LEN - 1] = '\0';
     return;
   }
+  if (fetch_line_count >= MAX_FETCH_LINES)
+    return;
   if (current_field >= 0)
     field_line[current_field] = fetch_line_count;
   add_line(line);
@@ -159,7 +163,7 @@ static void add_info(const char *label, const char *fmt, ...) {
 // gather_*() calls, and shifts field_line[] so later live-refresh writes
 // (see add_info above) land on the right row.
 static void box_wrap_lines(void) {
-  int start = 2; // 0 = title, 1 = separator underline
+  int start = config_show_title ? 2 : 0; // 0 = title, 1 = separator underline
   if (start >= fetch_line_count)
     return;
 
@@ -169,12 +173,19 @@ static void box_wrap_lines(void) {
     if (w > max_w)
       max_w = w;
   }
+  if (max_w > (MAX_LINE_LEN - 16) / 3)
+    max_w = (MAX_LINE_LEN - 16) / 3;
   box_width = max_w;
 
   char content[MAX_FETCH_LINES][MAX_LINE_LEN];
   int content_count = fetch_line_count - start;
-  for (int i = 0; i < content_count; i++)
-    strncpy(content[i], fetch_lines[start + i], MAX_LINE_LEN - 1);
+  if (content_count > MAX_FETCH_LINES - start - 2)
+    content_count = MAX_FETCH_LINES - start - 2;
+  for (int i = 0; i < content_count; i++) {
+    char *p = emit_clipped(content[i], content[i] + MAX_LINE_LEN - 1,
+                           fetch_lines[start + i], max_w);
+    *p = '\0';
+  }
 
   char border[MAX_LINE_LEN];
   char *bp = border;
@@ -204,8 +215,12 @@ static void box_wrap_lines(void) {
   fetch_line_count = out;
 
   for (int i = 0; i < F_COUNT; i++)
-    if (field_line[i] >= start)
-      field_line[i] += 1;
+    if (field_line[i] >= start) {
+      if (field_line[i] < start + content_count)
+        field_line[i] += 1;
+      else
+        field_line[i] = -1;
+    }
 }
 
 // Runs `<bin> --version` and extracts the first version-looking token
@@ -257,7 +272,8 @@ static void gather_title(void) {
     if (env)
       strncpy(user, env, sizeof(user) - 1);
   }
-  gethostname(host, sizeof(host));
+  gethostname(host, sizeof(host) - 1);
+  host[sizeof(host) - 1] = '\0';
 #endif
 
   char line[MAX_LINE_LEN];
@@ -1756,11 +1772,18 @@ static void gather_disk_one(const char *path) {
   if (st.f_blocks == 0)
     return;
 
-  float total_gib = (float)st.f_blocks * (float)st.f_frsize / (1024 * 1024 * 1024);
-  float free_gib = (float)st.f_bfree * (float)st.f_frsize / (1024 * 1024 * 1024);
-  float used_gib = total_gib - free_gib;
-  int pct = (int)(used_gib * 100 / total_gib);
+  double total_bytes = (double)st.f_blocks * (double)st.f_frsize;
+  double free_bytes = (double)st.f_bfree * (double)st.f_frsize;
+  double used_bytes = total_bytes - free_bytes;
+  int pct = (int)(used_bytes * 100.0 / total_bytes);
   const char *color = pct >= 80 ? "31" : pct >= 50 ? "93" : "32";
+
+  const double tib = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+  const double gib = 1024.0 * 1024.0 * 1024.0;
+  const char *unit = total_bytes >= tib ? "TiB" : "GiB";
+  double div = total_bytes >= tib ? tib : gib;
+  double used_val = used_bytes / div;
+  double total_val = total_bytes / div;
 
   char label[64];
   snprintf(label, sizeof(label), "Disk (%s)", path);
@@ -1793,11 +1816,11 @@ static void gather_disk_one(const char *path) {
 #endif
 
   if (fstype[0])
-    add_info(label, "%.2f GiB / %.2f GiB (\033[%sm%d%%\033[0m) - %s",
-             used_gib, total_gib, color, pct, fstype);
+    add_info(label, "%.2f %s / %.2f %s (\033[%sm%d%%\033[0m) - %s",
+             used_val, unit, total_val, unit, color, pct, fstype);
   else
-    add_info(label, "%.2f GiB / %.2f GiB (\033[%sm%d%%\033[0m)", used_gib,
-             total_gib, color, pct);
+    add_info(label, "%.2f %s / %.2f %s (\033[%sm%d%%\033[0m)", used_val,
+             unit, total_val, unit, color, pct);
 #endif
 }
 
@@ -2778,10 +2801,12 @@ int main(int argc, char **argv) {
   float speed = 1.0f;
   int show_info = 1;
   int use_color = 1;
-  int max_frames = 2000;
+  int max_frames = 0;
   const char *shading = NULL;
   const char *shading_mode = NULL;
   int box_flag = 0;
+  int speed_set = 0, height_set = 0, size_set = 0, depth_set = 0;
+  int rotation_set = 0;
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -2807,9 +2832,10 @@ int main(int argc, char **argv) {
           "  --height <n>              Override render height in rows\n"
           "  --no-info                 Just the logo, no system info\n"
           "  --no-color                Disable logo coloring\n"
-          "  --frames <n>              Stop after n frames (default 2000)\n"
-          "  --infinite                Run forever (keypress or Ctrl-C to "
-          "exit)\n"
+          "  --frames <n>              Stop after n frames (default: run "
+          "forever)\n"
+          "  --infinite                Run forever (compatibility alias; now "
+          "default)\n"
           "  --shading-mode <mode>     ascii (.,-~:;=!*#$@, the default), or "
           "opt into\n"
           "                            sub-cell blocks: sextants (2x3) or "
@@ -2846,8 +2872,11 @@ int main(int argc, char **argv) {
           "    spin=<axes>              Rotation axes (x, y, or xy)\n"
           "    speed=<float>            Rotation speed\n"
           "    size=<float>             Logo scale\n"
-          "    height=<n>               Render height in rows\n\n"
-          "    box=<0/1>                Draw a border box around the info block\n\n"
+          "    height=<n>               Render height in rows\n"
+          "    box=<0/1>                Draw a border box around the info block\n"
+          "    show_title=<0/1>         Show user@host title and separator "
+          "(default 1)\n"
+          "    solid_edges=<0/1>        Fill extruded side edges (default 0)\n\n"
           "Logo: ~/.config/fetch/logo.txt\n"
           "  Custom ASCII/Unicode logo. Add '# distro: <name>' as the\n"
           "  first line to set the color scheme.\n");
@@ -2863,9 +2892,11 @@ int main(int argc, char **argv) {
       }
       logo_name = argv[++i];
     } else if (strcmp(argv[i], "--rotate-x") == 0) {
+      rotation_set = 1;
       rotate_x = 1;
       rotate_y = 0;
     } else if (strcmp(argv[i], "--rotate-y") == 0) {
+      rotation_set = 1;
       rotate_x = 0;
       rotate_y = 1;
     } else if (strcmp(argv[i], "--speed") == 0 || strcmp(argv[i], "-s") == 0) {
@@ -2873,7 +2904,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
         return 1;
       }
-      speed = atof(argv[++i]);
+      const char *option = argv[i];
+      if (!parse_number(option, argv[++i], -1000.0f, 1000.0f, &speed))
+        return 1;
+      speed_set = 1;
     } else if (strcmp(argv[i], "--no-info") == 0) {
       show_info = 0;
     } else if (strcmp(argv[i], "--no-color") == 0) {
@@ -2883,7 +2917,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
         return 1;
       }
-      max_frames = atoi(argv[++i]);
+      const char *option = argv[i];
+      if (!parse_integer(option, argv[++i], 0, INT_MAX, &max_frames))
+        return 1;
     } else if (strcmp(argv[i], "--infinite") == 0) {
       max_frames = 0;
     } else if (strcmp(argv[i], "--shading-chars") == 0) {
@@ -2903,29 +2939,28 @@ int main(int argc, char **argv) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
         return 1;
       }
-      config_height = atoi(argv[++i]);
-      if (config_height > MAX_HEIGHT)
-        config_height = MAX_HEIGHT;
+      const char *option = argv[i];
+      if (!parse_integer(option, argv[++i], 1, MAX_HEIGHT, &config_height))
+        return 1;
+      height_set = 1;
     } else if (strcmp(argv[i], "--size") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
         return 1;
       }
-      size_scale = atof(argv[++i]);
-      if (size_scale < 0.5f)
-        size_scale = 0.5f;
-      if (size_scale > 5.0f)
-        size_scale = 5.0f;
+      const char *option = argv[i];
+      if (!parse_number(option, argv[++i], 0.5f, 5.0f, &size_scale))
+        return 1;
+      size_set = 1;
     } else if (strcmp(argv[i], "--depth") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "fetch: option '%s' requires an argument\n", argv[i]);
         return 1;
       }
-      config_depth = atof(argv[++i]);
-      if (config_depth < 0.1f)
-        config_depth = 0.1f;
-      if (config_depth > 10.0f)
-        config_depth = 10.0f;
+      const char *option = argv[i];
+      if (!parse_number(option, argv[++i], 0.1f, 10.0f, &config_depth))
+        return 1;
+      depth_set = 1;
       depth_user_set = 1;
     } else if (strcmp(argv[i], "--box") == 0) {
       box_flag = 1;
@@ -2935,8 +2970,13 @@ int main(int argc, char **argv) {
     }
   }
 
+  int cli_height = config_height;
+  float cli_size = size_scale, cli_depth = config_depth;
   config_defaults();
   load_config();
+  if (height_set) config_height = cli_height;
+  if (size_set) size_scale = cli_size;
+  if (depth_set) { config_depth = cli_depth; depth_user_set = 1; }
   platform_get_term_size(&term_rows, &term_cols);
 
   // Shading: CLI flags, then config, then the ascii default
@@ -2949,9 +2989,9 @@ int main(int argc, char **argv) {
             shading_mode);
     return 1;
   }
-  if (config_speed > 0 && speed == 1.0f)
+  if (!speed_set && config_speed_set)
     speed = config_speed;
-  if (config_spin_x >= 0 && rotate_x == 1 && rotate_y == 1) {
+  if (config_spin_x >= 0 && !rotation_set) {
     rotate_x = config_spin_x;
     rotate_y = config_spin_y;
   }
@@ -3057,7 +3097,8 @@ int main(int argc, char **argv) {
     field_line[i] = -1;
 
   if (show_info) {
-    gather_title();
+    if (config_show_title)
+      gather_title();
     for (int i = 0; i < field_count; i++) {
       int id = field_order[i];
       if (id == F_SEPARATOR) {
@@ -3160,8 +3201,8 @@ int main(int argc, char **argv) {
       }
     }
     // Refresh fast dynamic fields every ~1 second (20 frames).
-    // Only uptime/memory/swap — they're pure /proc reads, no popen,
-    // so they don't hitch the animation. Battery/disk/ip use popen and
+    // Uptime, memory, swap, and battery are direct file/API reads (no popen),
+    // so they don't hitch the animation. Disk/ip use popen/slow queries and
     // stay static (user can restart to refresh those).
     if (show_info && frame > 0 && frame % 20 == 0) {
       is_refresh_pass = 1;
@@ -3176,6 +3217,10 @@ int main(int argc, char **argv) {
       if (field_line[F_SWAP] >= 0) {
         current_field = F_SWAP;
         gather_swap();
+      }
+      if (field_line[F_BATTERY] >= 0) {
+        current_field = F_BATTERY;
+        gather_battery();
       }
       current_field = -1;
       is_refresh_pass = 0;
@@ -3301,17 +3346,17 @@ int main(int argc, char **argv) {
 
       // Erase to end of line + newline
       if (p + 8 >= end) break;
-      memcpy(p, clr_seq, 4); p += 4;
+      memcpy(p, clr_seq, 3); p += 3;
       *p++ = '\n';
     }
     if (layout_stacked && stacked_info_rows > 0) {
       if (render_height > 0 && p + 8 < end) {
-        memcpy(p, clr_seq, 4); p += 4;
+        memcpy(p, clr_seq, 3); p += 3;
         *p++ = '\n';
       }
       for (int i = 0; i < stacked_info_rows && p + 16 < end; i++) {
         p = emit_clipped(p, end, fetch_lines[i], info_clip_cols);
-        memcpy(p, clr_seq, 4); p += 4;
+        memcpy(p, clr_seq, 3); p += 3;
         *p++ = '\n';
       }
     }

@@ -288,6 +288,12 @@ static void test_windows_logo(void) {
         TEST_ASSERT(strstr(logo_ff.data[0], "//") != NULL, "Fastfetch 'windows' resolves to modern 4-pane logo (mapped to win10)");
         TEST_ASSERT(strstr(logo_ff.data[0], "@Ee") == NULL, "Fastfetch 'windows' does NOT load legacy Windows 7 logo");
     }
+
+    /* 3.6 Fastfetch shell metacharacter safety */
+    fetch_logo_t logo_inject;
+    logo_init(&logo_inject);
+    int inject_res = logo_load_fastfetch(&logo_inject, "nonexistent_logo_xyz & echo pwned");
+    TEST_ASSERT(inject_res == 0, "Fastfetch returns 0 cleanly for logo name with shell metacharacters");
 }
 
 /* ------------------------------------------------------------- */

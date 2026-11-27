@@ -4,7 +4,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _MSC_VER
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#else
 #include <strings.h>
+#endif
 #include <ctype.h>
 
 // Global config instance
@@ -21,9 +26,12 @@ char label_color[16] = "35";
 int config_height = 0;
 float size_scale = 1.0f;
 float config_speed = 0.0f;
+int config_speed_set = 0;
 int config_spin_x = -1;
 int config_spin_y = -1;
 int config_box = 0;
+int config_show_title = 1;
+int config_solid_edges = 0;
 char config_shading[128] = "";
 char config_shading_mode[16] = "";
 char config_separator[8] = "-";
@@ -107,9 +115,12 @@ void config_sync_to_globals(const fetch_config_t *cfg) {
   config_height = cfg->config_height;
   size_scale = cfg->size_scale;
   config_speed = cfg->config_speed;
+  config_speed_set = cfg->config_speed_set;
   config_spin_x = cfg->config_spin_x;
   config_spin_y = cfg->config_spin_y;
   config_box = cfg->config_box;
+  config_show_title = cfg->config_show_title;
+  config_solid_edges = cfg->config_solid_edges;
   strncpy(config_shading, cfg->config_shading, sizeof(config_shading) - 1);
   config_shading[sizeof(config_shading) - 1] = '\0';
   strncpy(config_shading_mode, cfg->config_shading_mode, sizeof(config_shading_mode) - 1);
@@ -155,9 +166,12 @@ void config_sync_from_globals(fetch_config_t *cfg) {
   cfg->config_height = config_height;
   cfg->size_scale = size_scale;
   cfg->config_speed = config_speed;
+  cfg->config_speed_set = config_speed_set;
   cfg->config_spin_x = config_spin_x;
   cfg->config_spin_y = config_spin_y;
   cfg->config_box = config_box;
+  cfg->config_show_title = config_show_title;
+  cfg->config_solid_edges = config_solid_edges;
   strncpy(cfg->config_shading, config_shading, sizeof(cfg->config_shading) - 1);
   cfg->config_shading[sizeof(cfg->config_shading) - 1] = '\0';
   strncpy(cfg->config_shading_mode, config_shading_mode, sizeof(cfg->config_shading_mode) - 1);
@@ -202,9 +216,12 @@ void config_init_defaults(fetch_config_t *cfg) {
   cfg->config_height = 0;
   cfg->size_scale = 1.0f;
   cfg->config_speed = 0.0f;
+  cfg->config_speed_set = 0;
   cfg->config_spin_x = -1;
   cfg->config_spin_y = -1;
   cfg->config_box = 0;
+  cfg->config_show_title = 1;
+  cfg->config_solid_edges = 0;
   cfg->config_shading[0] = '\0';
   cfg->config_shading_mode[0] = '\0';
   strcpy(cfg->config_separator, "-");
@@ -220,6 +237,28 @@ void config_init_defaults(fetch_config_t *cfg) {
   cfg->light_z = -0.4082f;
 }
 
+static void set_config_color(const char *key, const char *value, char *out,
+                             size_t size, int escape) {
+  static const char *names[] = {
+      "red", "green", "yellow", "blue", "magenta", "cyan", "white"};
+  static const char *codes[] = {"31", "32", "33", "34", "35", "36", "37"};
+  const char *code = value;
+  for (int i = 0; i < 7; i++)
+    if (strcmp(value, names[i]) == 0) {
+      code = codes[i];
+      break;
+    }
+  int valid = code[0] && strlen(code) < size - (escape ? 5 : 0);
+  for (const char *p = code; valid && *p; p++)
+    if ((*p < '0' || *p > '9') && *p != ';')
+      valid = 0;
+  if (!valid) {
+    fprintf(stderr, "fetch: ignoring invalid %s\n", key);
+    return;
+  }
+  snprintf(out, size, escape ? "\033[1;%sm" : "%s", code);
+}
+
 int config_parse_line(fetch_config_t *cfg, const char *raw_line) {
   if (!cfg || !raw_line) return 0;
 
@@ -227,10 +266,11 @@ int config_parse_line(fetch_config_t *cfg, const char *raw_line) {
   strncpy(buf, raw_line, sizeof(buf) - 1);
   buf[sizeof(buf) - 1] = '\0';
 
-  int len = strlen(buf);
+  int len = (int)strlen(buf);
   while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r' ||
                      buf[len - 1] == ' '  || buf[len - 1] == '\t'))
     buf[--len] = '\0';
+  sanitize_text(buf);
 
   // Skip comments and empty lines
   char *line = buf;
@@ -243,50 +283,30 @@ int config_parse_line(fetch_config_t *cfg, const char *raw_line) {
   if (strncmp(line, "label_color=", 12) == 0) {
     char *val = line + 12;
     strip_inline_hint(val);
-    // Accept color names or numbers
-    if (strcmp(val, "red") == 0)
-      strcpy(cfg->label_color, "31");
-    else if (strcmp(val, "green") == 0)
-      strcpy(cfg->label_color, "32");
-    else if (strcmp(val, "yellow") == 0)
-      strcpy(cfg->label_color, "33");
-    else if (strcmp(val, "blue") == 0)
-      strcpy(cfg->label_color, "34");
-    else if (strcmp(val, "magenta") == 0)
-      strcpy(cfg->label_color, "35");
-    else if (strcmp(val, "cyan") == 0)
-      strcpy(cfg->label_color, "36");
-    else if (strcmp(val, "white") == 0)
-      strcpy(cfg->label_color, "37");
-    else
-      strncpy(cfg->label_color, val, sizeof(cfg->label_color) - 1);
+    set_config_color("label_color", val, cfg->label_color,
+                     sizeof(cfg->label_color), 0);
     return 1;
   }
 
   if (strncmp(line, "height=", 7) == 0) {
     char *val = line + 7;
     strip_inline_hint(val);
-    cfg->config_height = atoi(val);
-    if (cfg->config_height > MAX_HEIGHT)
-      cfg->config_height = MAX_HEIGHT;
+    parse_integer("height", val, 1, MAX_HEIGHT, &cfg->config_height);
     return 1;
   }
 
   if (strncmp(line, "size=", 5) == 0) {
     char *val = line + 5;
     strip_inline_hint(val);
-    cfg->size_scale = atof(val);
-    if (cfg->size_scale < 0.5f)
-      cfg->size_scale = 0.5f;
-    if (cfg->size_scale > 5.0f)
-      cfg->size_scale = 5.0f;
+    parse_number("size", val, 0.5f, 5.0f, &cfg->size_scale);
     return 1;
   }
 
   if (strncmp(line, "speed=", 6) == 0) {
     char *val = line + 6;
     strip_inline_hint(val);
-    cfg->config_speed = atof(val);
+    if (parse_number("speed", val, -1000.0f, 1000.0f, &cfg->config_speed))
+      cfg->config_speed_set = 1;
     return 1;
   }
 
@@ -305,6 +325,28 @@ int config_parse_line(fetch_config_t *cfg, const char *raw_line) {
                        strcasecmp(val, "yes") == 0 || strcasecmp(val, "true") == 0)
                           ? 1
                           : 0;
+    return 1;
+  }
+
+  if (strncmp(line, "show_title=", 11) == 0) {
+    char *val = line + 11;
+    strip_inline_hint(val);
+    cfg->config_show_title =
+        (strcmp(val, "1") == 0 || strcasecmp(val, "y") == 0 ||
+         strcasecmp(val, "yes") == 0 || strcasecmp(val, "true") == 0)
+            ? 1
+            : 0;
+    return 1;
+  }
+
+  if (strncmp(line, "solid_edges=", 12) == 0) {
+    char *val = line + 12;
+    strip_inline_hint(val);
+    cfg->config_solid_edges =
+        (strcmp(val, "1") == 0 || strcasecmp(val, "y") == 0 ||
+         strcasecmp(val, "yes") == 0 || strcasecmp(val, "true") == 0)
+            ? 1
+            : 0;
     return 1;
   }
 
@@ -333,38 +375,24 @@ int config_parse_line(fetch_config_t *cfg, const char *raw_line) {
   if (strncmp(line, "depth=", 6) == 0) {
     char *val = line + 6;
     strip_inline_hint(val);
-    cfg->config_depth = atof(val);
-    if (cfg->config_depth < 0.1f) cfg->config_depth = 0.1f;
-    if (cfg->config_depth > 10.0f) cfg->config_depth = 10.0f;
-    cfg->depth_user_set = 1;
+    if (parse_number("depth", val, 0.1f, 10.0f, &cfg->config_depth))
+      cfg->depth_user_set = 1;
     return 1;
   }
 
   if (strncmp(line, "logo_outer=", 11) == 0) {
     char *val = line + 11;
     strip_inline_hint(val);
-    if (strcmp(val, "red") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;31m");
-    else if (strcmp(val, "green") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;32m");
-    else if (strcmp(val, "yellow") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;33m");
-    else if (strcmp(val, "blue") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;34m");
-    else if (strcmp(val, "magenta") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;35m");
-    else if (strcmp(val, "cyan") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;36m");
-    else if (strcmp(val, "white") == 0) snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;37m");
-    else snprintf(cfg->config_logo_outer, sizeof(cfg->config_logo_outer), "\033[1;%sm", val);
+    set_config_color("logo_outer", val, cfg->config_logo_outer,
+                     sizeof(cfg->config_logo_outer), 1);
     return 1;
   }
 
   if (strncmp(line, "logo_inner=", 11) == 0) {
     char *val = line + 11;
     strip_inline_hint(val);
-    if (strcmp(val, "red") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;31m");
-    else if (strcmp(val, "green") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;32m");
-    else if (strcmp(val, "yellow") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;33m");
-    else if (strcmp(val, "blue") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;34m");
-    else if (strcmp(val, "magenta") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;35m");
-    else if (strcmp(val, "cyan") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;36m");
-    else if (strcmp(val, "white") == 0) snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;37m");
-    else snprintf(cfg->config_logo_inner, sizeof(cfg->config_logo_inner), "\033[1;%sm", val);
+    set_config_color("logo_inner", val, cfg->config_logo_inner,
+                     sizeof(cfg->config_logo_inner), 1);
     return 1;
   }
 

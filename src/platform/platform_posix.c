@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <unistd.h>
 #include <signal.h>
 #include <termios.h>
@@ -167,6 +168,11 @@ static int s_mouse_dragging = 0;
 static int s_mouse_last_x = 0;
 static int s_mouse_last_y = 0;
 
+static int append_escape_digit(int number, char digit) {
+  int value = digit - '0';
+  return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
+}
+
 platform_input_event_t platform_parse_input_chunk(const char *buf, size_t len,
                                                   platform_mouse_event_t *mouse_event,
                                                   size_t *consumed) {
@@ -189,19 +195,19 @@ platform_input_event_t platform_parse_input_chunk(const char *buf, size_t len,
     int btn = 0, mx = 0, my = 0;
 
     while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      btn = btn * 10 + (buf[j++] - '0');
+      btn = append_escape_digit(btn, buf[j++]);
     }
     if (j >= len) return INPUT_NONE;
     if (buf[j] == ';') j++;
 
     while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      mx = mx * 10 + (buf[j++] - '0');
+      mx = append_escape_digit(mx, buf[j++]);
     }
     if (j >= len) return INPUT_NONE;
     if (buf[j] == ';') j++;
 
     while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      my = my * 10 + (buf[j++] - '0');
+      my = append_escape_digit(my, buf[j++]);
     }
     if (j >= len) return INPUT_NONE;
 
@@ -314,7 +320,11 @@ platform_input_event_t platform_poll_input(platform_mouse_event_t *mouse_event) 
     } else {
       if (poll(&pfd, 1, 0) > 0 && s_ibuf_len < (int)sizeof(s_ibuf)) {
         int n = read(STDIN_FILENO, s_ibuf + s_ibuf_len, sizeof(s_ibuf) - s_ibuf_len);
-        if (n > 0) s_ibuf_len += n;
+        if (n <= 0) {
+          s_ibuf_len = 0;
+          return INPUT_EXIT_KEY;
+        }
+        s_ibuf_len += n;
       }
     }
 
@@ -332,6 +342,14 @@ platform_input_event_t platform_poll_input(platform_mouse_event_t *mouse_event) 
 
     if (ev != INPUT_NONE) {
       return ev;
+    }
+
+    if (s_ibuf_len == (int)sizeof(s_ibuf)) {
+      s_ibuf_len = 0;
+      return INPUT_EXIT_KEY;
+    }
+    if (consumed == 0 && poll(&pfd, 1, 0) <= 0) {
+      break;
     }
   }
 

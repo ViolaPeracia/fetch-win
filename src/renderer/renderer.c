@@ -45,16 +45,15 @@ void parse_shading(const char *str) {
   shading_count = 0;
   const char *p = str;
   while (*p && shading_count < MAX_SHADING) {
-    int len = utf8_char_len((unsigned char)*p);
-    if (len > 4)
-      len = 4;
-    int actual = 0;
-    while (actual < len && p[actual])
-      actual++;
-    memcpy(shading_chars[shading_count], p, actual);
-    shading_chars[shading_count][actual] = '\0';
+    int len = printable_utf8_len(p);
+    if (!len) {
+      p++;
+      continue;
+    }
+    memcpy(shading_chars[shading_count], p, len);
+    shading_chars[shading_count][len] = '\0';
     shading_count++;
-    p += actual;
+    p += len;
   }
   if (shading_count == 0) {
     strcpy(shading_chars[0], ".");
@@ -319,16 +318,16 @@ void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg) 
       float dhdx = 0, dhdy = 0;
       if (c > 0 && c < logo->cols - 1)
         dhdx = (hmap[r][c + 1] - hmap[r][c - 1]) * 0.5f;
-      else if (c == 0)
+      else if (c == 0 && logo->cols > 1)
         dhdx = hmap[r][c + 1] - hmap[r][c];
-      else
+      else if (c > 0)
         dhdx = hmap[r][c] - hmap[r][c - 1];
 
       if (r > 0 && r < logo->rows - 1)
         dhdy = (hmap[r + 1][c] - hmap[r - 1][c]) * 0.5f;
-      else if (r == 0)
+      else if (r == 0 && logo->rows > 1)
         dhdy = hmap[r + 1][c] - hmap[r][c];
-      else
+      else if (r > 0)
         dhdy = hmap[r][c] - hmap[r - 1][c];
 
       dhdx /= sx;
@@ -401,7 +400,8 @@ void renderer_build_points(const renderer_logo_t *logo, renderer_config_t *cfg) 
                 is_edge = 1;
             }
           }
-          int layers = (is_edge || ih < 0.15f) ? 2 : Z_LAYERS;
+          int thin_edge = is_edge && !cfg->solid_edges;
+          int layers = (thin_edge || ih < 0.15f) ? 2 : Z_LAYERS;
 
           for (int k = 0; k < layers; k++) {
             if (idx >= MAX_POINTS)
@@ -473,7 +473,8 @@ void build_points(void) {
   renderer_config_t cfg = {
     .size_scale = size_scale,
     .config_depth = &config_depth,
-    .depth_user_set = depth_user_set
+    .depth_user_set = depth_user_set,
+    .solid_edges = config_solid_edges
   };
   renderer_build_points(&logo, &cfg);
 }

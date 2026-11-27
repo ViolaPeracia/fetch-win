@@ -62,6 +62,7 @@ extern int logo_cell_color[MAX_LOGO_ROWS][MAX_LOGO_COLS];
 extern float size_scale;
 extern float config_depth;
 extern int depth_user_set;
+extern int config_solid_edges;
 extern int render_height;
 
 // Logo struct for clean/decoupled renderer calls
@@ -79,6 +80,7 @@ typedef struct {
   float size_scale;
   float *config_depth;
   int depth_user_set;
+  int solid_edges;
 } renderer_config_t;
 
 // --- Function Declarations ---

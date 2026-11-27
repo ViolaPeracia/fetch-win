@@ -68,6 +68,9 @@ custom_Editor=neovim
 
 These render like built-in fields (`Pronouns: he/him`) with the configured label color. You can place them anywhere in the field list and mix them with separators. No command execution — values are static strings only.
 
+Text preserves UTF-8 and ANSI SGR colors, but discards malformed UTF-8 and
+terminal control characters such as clipboard-setting escapes.
+
 ## Appearance
 
 ```
@@ -75,6 +78,9 @@ label_color=magenta
 ```
 
 Color of the labels (the "CPU:", "Memory:", etc. text). Accepts: `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, or an ANSI color number.
+
+Numeric colors may contain digits and semicolons (for example `38;5;123`).
+Invalid or oversized color values are ignored with a warning.
 
 ```
 separator=-
@@ -87,6 +93,12 @@ box=1
 ```
 
 Draw a Unicode box around the system info. `0` = off (default), `1` = on. Also accepts `yes`/`no`/`true`/`false`.
+
+```
+show_title=0
+```
+
+Show the `user@host` title and separator line above the info fields. `1` = on (default), `0` = off. Also accepts `yes`/`no`/`true`/`false`.
 
 ```
 shading=.,-~:;=!*#$@
@@ -142,6 +154,12 @@ depth=1.0
 ```
 
 3D extrusion depth. Higher = chunkier relief. Range: 0.1 to 10.0. If not set, fetch auto-scales depth based on the logo's character variance so flat logos don't look paper-thin.
+
+```
+solid_edges=1
+```
+
+Fill the extruded side edges of the logo instead of rendering only front and back faces on edge cells. `0` = off (default), `1` = on. Also accepts `yes`/`no`/`true`/`false`.
 
 ```
 height=36

@@ -15,8 +15,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
+#include <limits.h>
 #include <ctype.h>
+#ifndef _MSC_VER
+#include <strings.h>
+#else
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#endif
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 // Global logo instance
 fetch_logo_t g_logo;
@@ -33,12 +45,18 @@ char file_distro[64] = "";
 char distro_id_like[64] = "";
 const char *color_outer = "\033[1;35m";
 const char *color_inner = "\033[1;37m";
-#ifdef _WIN32
-#include <windows.h>
-__attribute__((weak)) int platform_run_command(const char *cmd, char *out, size_t outsz, unsigned int timeout_ms);
+#if defined(__GNUC__) || defined(__clang__)
+#define FETCH_WEAK __attribute__((weak))
+#else
+#define FETCH_WEAK
 #endif
 
-__attribute__((weak)) void platform_get_logo_path(char *out, size_t outsz);
+#ifdef _WIN32
+#include <windows.h>
+FETCH_WEAK int platform_run_command(const char *cmd, char *out, size_t outsz, unsigned int timeout_ms);
+#endif
+
+FETCH_WEAK void platform_get_logo_path(char *out, size_t outsz);
 
 static const char *gentoo_ascii[] = {
     "         -/oyddmdhs+:.            ",
@@ -235,6 +253,199 @@ static int is_fastfetch_available(void) {
 #endif
 }
 
+#ifdef _WIN32
+static int append_wstr(WCHAR *dst, size_t cap, size_t *pos, const WCHAR *src) {
+  while (*src) {
+    if (*pos + 1 >= cap)
+      return 0;
+    dst[(*pos)++] = *src++;
+  }
+  dst[*pos] = L'\0';
+  return 1;
+}
+
+static int append_quoted_win32_arg(WCHAR *dst, size_t cap, size_t *pos, const WCHAR *arg) {
+  if (*pos + 1 >= cap)
+    return 0;
+  dst[(*pos)++] = L'"';
+
+  size_t backslashes = 0;
+  for (const WCHAR *p = arg; *p; p++) {
+    if (*p == L'\\') {
+      backslashes++;
+    } else if (*p == L'"') {
+      for (size_t i = 0; i < backslashes * 2 + 1; i++) {
+        if (*pos + 1 >= cap)
+          return 0;
+        dst[(*pos)++] = L'\\';
+      }
+      if (*pos + 1 >= cap)
+        return 0;
+      dst[(*pos)++] = L'"';
+      backslashes = 0;
+    } else {
+      for (size_t i = 0; i < backslashes; i++) {
+        if (*pos + 1 >= cap)
+          return 0;
+        dst[(*pos)++] = L'\\';
+      }
+      backslashes = 0;
+      if (*pos + 1 >= cap)
+        return 0;
+      dst[(*pos)++] = *p;
+    }
+  }
+  for (size_t i = 0; i < backslashes * 2; i++) {
+    if (*pos + 1 >= cap)
+      return 0;
+    dst[(*pos)++] = L'\\';
+  }
+  if (*pos + 1 >= cap)
+    return 0;
+  dst[(*pos)++] = L'"';
+  dst[*pos] = L'\0';
+  return 1;
+}
+
+static int run_fastfetch_logo_win(const char *ff_name, char *out, size_t outsz, unsigned int timeout_ms) {
+  if (!ff_name || !out || outsz == 0)
+    return -1;
+  out[0] = '\0';
+
+  WCHAR exe_path[MAX_PATH];
+  DWORD found = SearchPathW(NULL, L"fastfetch.exe", NULL, MAX_PATH, exe_path, NULL);
+  if (found == 0 || found >= MAX_PATH)
+    return -1;
+
+  int wlen = MultiByteToWideChar(CP_UTF8, 0, ff_name, -1, NULL, 0);
+  if (wlen <= 0 || wlen > 512)
+    return -1;
+  WCHAR w_name[512];
+  if (MultiByteToWideChar(CP_UTF8, 0, ff_name, -1, w_name, wlen) <= 0)
+    return -1;
+
+  WCHAR cmd_w[2048];
+  size_t pos = 0;
+  cmd_w[0] = L'\0';
+  if (!append_quoted_win32_arg(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, exe_path) ||
+      !append_wstr(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, L" -c none -l ") ||
+      !append_quoted_win32_arg(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, w_name) ||
+      !append_wstr(cmd_w, sizeof(cmd_w) / sizeof(cmd_w[0]), &pos, L" -s break --pipe false")) {
+    return -1;
+  }
+
+  SECURITY_ATTRIBUTES sa;
+  sa.nLength = sizeof(sa);
+  sa.lpSecurityDescriptor = NULL;
+  sa.bInheritHandle = TRUE;
+
+  HANDLE hRead = NULL, hWrite = NULL;
+  if (!CreatePipe(&hRead, &hWrite, &sa, 0))
+    return -1;
+  if (!SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0)) {
+    CloseHandle(hRead);
+    CloseHandle(hWrite);
+    return -1;
+  }
+
+  HANDLE hNull = CreateFileW(L"NUL", GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             &sa, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+
+  STARTUPINFOW si;
+  ZeroMemory(&si, sizeof(si));
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdInput = INVALID_HANDLE_VALUE;
+  si.hStdOutput = hWrite;
+  si.hStdError = (hNull != INVALID_HANDLE_VALUE) ? hNull : INVALID_HANDLE_VALUE;
+
+  PROCESS_INFORMATION pi;
+  ZeroMemory(&pi, sizeof(pi));
+  BOOL ok = CreateProcessW(exe_path, cmd_w, NULL, NULL, TRUE,
+                           CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+  CloseHandle(hWrite);
+  if (hNull != INVALID_HANDLE_VALUE)
+    CloseHandle(hNull);
+  if (!ok) {
+    CloseHandle(hRead);
+    return -1;
+  }
+
+  DWORD start_ms = GetTickCount();
+  size_t total = 0;
+  int timed_out = 0;
+
+  for (;;) {
+    DWORD avail = 0;
+    if (!PeekNamedPipe(hRead, NULL, 0, NULL, &avail, NULL))
+      break;
+
+    if (avail > 0) {
+      if (total < outsz - 1) {
+        DWORD to_read = (DWORD)((outsz - 1) - total);
+        if (avail < to_read)
+          to_read = avail;
+        DWORD got = 0;
+        if (!ReadFile(hRead, out + total, to_read, &got, NULL) || got == 0)
+          break;
+        total += got;
+      } else {
+        char discard[512];
+        DWORD got = 0;
+        if (!ReadFile(hRead, discard, sizeof(discard), &got, NULL) || got == 0)
+          break;
+      }
+      continue;
+    }
+
+    if ((DWORD)(GetTickCount() - start_ms) >= timeout_ms) {
+      timed_out = 1;
+      break;
+    }
+
+    if (WaitForSingleObject(pi.hProcess, 10) == WAIT_OBJECT_0) {
+      while (PeekNamedPipe(hRead, NULL, 0, NULL, &avail, NULL) && avail > 0) {
+        if (total < outsz - 1) {
+          DWORD to_read = (DWORD)((outsz - 1) - total);
+          if (avail < to_read)
+            to_read = avail;
+          DWORD got = 0;
+          if (!ReadFile(hRead, out + total, to_read, &got, NULL) || got == 0)
+            break;
+          total += got;
+        } else {
+          char discard[512];
+          DWORD got = 0;
+          if (!ReadFile(hRead, discard, sizeof(discard), &got, NULL) || got == 0)
+            break;
+        }
+      }
+      break;
+    }
+  }
+  out[total] = '\0';
+
+  if (timed_out) {
+    TerminateProcess(pi.hProcess, 1);
+    WaitForSingleObject(pi.hProcess, 1000);
+  }
+
+  DWORD exit_code = 1;
+  if (!timed_out) {
+    WaitForSingleObject(pi.hProcess, 1000);
+    if (!GetExitCodeProcess(pi.hProcess, &exit_code))
+      exit_code = 1;
+  }
+
+  CloseHandle(hRead);
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+
+  return (!timed_out && exit_code == 0) ? 0 : -1;
+}
+#endif
+
 // Try loading a logo from fastfetch colored output
 static int load_logo_ff_colored(fetch_logo_t *logo, const char *name) {
   if (!is_fastfetch_available())
@@ -245,85 +456,106 @@ static int load_logo_ff_colored(fetch_logo_t *logo, const char *name) {
     ff_name = "win10";
 
 #ifdef _WIN32
-  char cmd[512];
-  snprintf(cmd, sizeof(cmd),
-           "cmd.exe /c \"fastfetch --show-errors -c none -l %s -s break --pipe false 2>&1\"", ff_name);
+  char out_buf[65536] = "";
+  int status = run_fastfetch_logo_win(ff_name, out_buf, sizeof(out_buf), 2500);
+  if (status != 0 || out_buf[0] == '\0')
+    return 0;
 
-  if (platform_run_command) {
-    char out_buf[65536] = "";
-    int status = platform_run_command(cmd, out_buf, sizeof(out_buf), 2500);
-    if (status != 0 || out_buf[0] == '\0')
-      return 0;
+  if (strstr(out_buf, "Failed to resolve logo source") != NULL)
+    return 0;
 
-    if (strstr(out_buf, "Failed to resolve logo source") != NULL)
-      return 0;
+  char *p = out_buf;
+  while (logo->rows < MAX_LOGO_ROWS && *p) {
+    char *nl = strchr(p, '\n');
+    size_t line_len = nl ? (size_t)(nl - p) : strlen(p);
+    char buf[512];
+    if (line_len >= sizeof(buf)) line_len = sizeof(buf) - 1;
+    memcpy(buf, p, line_len);
+    buf[line_len] = '\0';
+    p = nl ? (nl + 1) : (p + line_len);
 
-    char *p = out_buf;
-    while (logo->rows < MAX_LOGO_ROWS && *p) {
-      char *nl = strchr(p, '\n');
-      size_t line_len = nl ? (size_t)(nl - p) : strlen(p);
-      char buf[512];
-      if (line_len >= sizeof(buf)) line_len = sizeof(buf) - 1;
-      memcpy(buf, p, line_len);
-      buf[line_len] = '\0';
-      p = nl ? (nl + 1) : (p + line_len);
+    int len = (int)line_len;
+    while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+      buf[--len] = '\0';
 
-      int len = line_len;
-      while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
-        buf[--len] = '\0';
-
-      int truncated = 0;
-      int last_sgr_end = -1;
-      for (int i = 0; i < len - 2; i++) {
-        if (is_cursor_escape(&buf[i])) {
-          int cut = i;
-          if (last_sgr_end >= 0)
-            cut = last_sgr_end;
-          buf[cut] = '\0';
-          len = cut;
-          truncated = 1;
-          break;
-        }
-        if (buf[i] == '\033' && buf[i + 1] == '[') {
-          int j = i + 2;
-          while (buf[j] && ((buf[j] >= '0' && buf[j] <= '9') || buf[j] == ';'))
-            j++;
-          if (buf[j] == 'm') {
-            last_sgr_end = j + 1;
-            i = j;
-          }
+    int truncated = 0;
+    int last_sgr_end = -1;
+    for (int i = 0; i < len - 2; i++) {
+      if (is_cursor_escape(&buf[i])) {
+        int cut = i;
+        if (last_sgr_end >= 0)
+          cut = last_sgr_end;
+        buf[cut] = '\0';
+        len = cut;
+        truncated = 1;
+        break;
+      }
+      if (buf[i] == '\033' && buf[i + 1] == '[') {
+        int j = i + 2;
+        while (buf[j] && ((buf[j] >= '0' && buf[j] <= '9') || buf[j] == ';'))
+          j++;
+        if (buf[j] == 'm') {
+          last_sgr_end = j + 1;
+          i = j;
         }
       }
-
-      if (len == 0 && logo->rows == 0)
-        continue;
-      if (len == 0 && truncated)
-        break;
-
-      memcpy(logo->data[logo->rows], buf, len + 1);
-      logo->rows++;
     }
 
-    while (logo->rows > 0 && logo->data[logo->rows - 1][0] == '\0')
-      logo->rows--;
-    return logo->rows > 0;
+    if (len == 0 && logo->rows == 0)
+      continue;
+    if (len == 0 && truncated)
+      break;
+
+    memcpy(logo->data[logo->rows], buf, len + 1);
+    logo->rows++;
   }
-  return 0;
+
+  while (logo->rows > 0 && logo->data[logo->rows - 1][0] == '\0')
+    logo->rows--;
+  return logo->rows > 0;
 #else
-  char cmd[512];
-  snprintf(cmd, sizeof(cmd),
-           "fastfetch --show-errors -c none -l %s -s break --pipe false 2>&1", ff_name);
-  FILE *fp = popen(cmd, "r");
-  if (!fp)
+  int output[2];
+  if (pipe(output) < 0)
     return 0;
+  FILE *fp = fdopen(output[0], "r");
+  if (!fp) {
+    close(output[0]);
+    close(output[1]);
+    return 0;
+  }
+  pid_t pid = fork();
+  if (pid < 0) {
+    fclose(fp);
+    close(output[1]);
+    return 0;
+  }
+  if (pid == 0) {
+    close(output[0]);
+    if (dup2(output[1], STDOUT_FILENO) < 0)
+      _exit(127);
+    if (output[1] != STDOUT_FILENO)
+      close(output[1]);
+    int null_fd = open("/dev/null", O_WRONLY);
+    if (null_fd < 0 || dup2(null_fd, STDERR_FILENO) < 0)
+      _exit(127);
+    if (null_fd != STDERR_FILENO)
+      close(null_fd);
+    char *const args[] = {"fastfetch", "-c", "none", "-l", (char *)ff_name,
+                          "-s", "break", "--pipe", "false", NULL};
+    execvp(args[0], args);
+    _exit(127);
+  }
+  close(output[1]);
 
   char buf[512];
   while (logo->rows < MAX_LOGO_ROWS && fgets(buf, sizeof(buf), fp)) {
     if (strstr(buf, "Failed to resolve logo source") != NULL) {
-      pclose(fp);
+      fclose(fp);
+      while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+      logo->rows = 0;
       return 0;
     }
-    int len = strlen(buf);
+    int len = (int)strlen(buf);
     while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
       buf[--len] = '\0';
 
@@ -361,7 +593,14 @@ static int load_logo_ff_colored(fetch_logo_t *logo, const char *name) {
     memcpy(logo->data[logo->rows], buf, len + 1);
     logo->rows++;
   }
-  pclose(fp);
+  while (fgets(buf, sizeof(buf), fp)) {}
+  fclose(fp);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    logo->rows = 0;
+    return 0;
+  }
 
   while (logo->rows > 0 && logo->data[logo->rows - 1][0] == '\0')
     logo->rows--;
@@ -497,6 +736,11 @@ int logo_load_fastfetch(fetch_logo_t *logo, const char *name) {
   return load_logo_ff_plain(logo, name);
 }
 
+static int logo_append_escape_digit(int number, char digit) {
+  int value = digit - '0';
+  return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
+}
+
 void logo_process_row(fetch_logo_t *logo, int row) {
   if (!logo || row < 0 || row >= logo->rows) return;
   const char *p = logo->data[row];
@@ -510,7 +754,7 @@ void logo_process_row(fetch_logo_t *logo, int row) {
       int num = 0, has_num = 0;
       while (p[i] && ((p[i] >= '0' && p[i] <= '9') || p[i] == ';')) {
         if (p[i] >= '0' && p[i] <= '9') {
-          num = num * 10 + (p[i] - '0');
+          num = logo_append_escape_digit(num, p[i]);
           has_num = 1;
         } else if (p[i] == ';') {
           if (has_num && ((num >= 30 && num <= 37) || num == 39 ||

@@ -19,6 +19,23 @@ enum h_alignment {
 // Returns byte length of a UTF-8 sequence from its leading byte (1..4)
 int utf8_char_len(unsigned char c);
 
+// Returns byte length of a printable UTF-8 character, or 0 if control/invalid
+int printable_utf8_len(const char *p);
+
+// Keep printable UTF-8 text and valid SGR color escapes, dropping malformed UTF-8 and other escapes
+void sanitize_text(char *text);
+
+// Accumulate a decimal digit into a non-negative escape parameter, saturating at INT_MAX
+int append_escape_digit(int number, char digit);
+
+// Parse a finite float in [min, max], printing an error to stderr on failure
+int parse_number(const char *option, const char *text, float min, float max,
+                 float *out);
+
+// Parse a base-10 integer in [min, max], printing an error to stderr on failure
+int parse_integer(const char *option, const char *text, int min, int max,
+                  int *out);
+
 // Skip past an ANSI escape sequence (ESC [ ... letter)
 // Returns number of bytes to skip, or 0 if not an escape
 int skip_ansi(const char *p);

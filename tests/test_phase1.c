@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #include <assert.h>
 
 #include "src/core/common.h"
@@ -17,6 +18,7 @@ int logo_cell_color[MAX_LOGO_ROWS][MAX_LOGO_COLS];
 float size_scale = 1.0f;
 float config_depth = 1.0f;
 int depth_user_set = 0;
+int config_solid_edges = 0;
 int render_height = 36;
 
 static int tests_run = 0;
@@ -110,6 +112,78 @@ static void test_core_common_utilities(void) {
     p = emit_clipped(buf, end, "Unlimited width", -1);
     *p = '\0';
     TEST_ASSERT(strcmp(buf, "Unlimited width") == 0, "max_cols < 0 means no limit");
+
+    // 7. parse_number & parse_integer
+    float fval = 42.0f;
+    TEST_ASSERT(parse_number("size", "2.5", 0.5f, 5.0f, &fval) == 1 && fabsf(fval - 2.5f) < 0.001f,
+                "parse_number accepts valid in-range float");
+    fval = 42.0f;
+    TEST_ASSERT(parse_number("size", "0.4", 0.5f, 5.0f, &fval) == 0 && fabsf(fval - 42.0f) < 0.001f,
+                "parse_number rejects below-min float without mutating output");
+    TEST_ASSERT(parse_number("size", "5.1", 0.5f, 5.0f, &fval) == 0 && fabsf(fval - 42.0f) < 0.001f,
+                "parse_number rejects above-max float without mutating output");
+    TEST_ASSERT(parse_number("size", "1.5junk", 0.5f, 5.0f, &fval) == 0,
+                "parse_number rejects trailing characters");
+    TEST_ASSERT(parse_number("size", "", 0.5f, 5.0f, &fval) == 0,
+                "parse_number rejects empty string");
+    TEST_ASSERT(parse_number("size", "nan", 0.5f, 5.0f, &fval) == 0,
+                "parse_number rejects nan");
+    TEST_ASSERT(parse_number("size", "inf", 0.5f, 5.0f, &fval) == 0,
+                "parse_number rejects inf");
+
+    int ival = 99;
+    TEST_ASSERT(parse_integer("height", "36", 1, 200, &ival) == 1 && ival == 36,
+                "parse_integer accepts valid in-range integer");
+    ival = 99;
+    TEST_ASSERT(parse_integer("height", "0", 1, 200, &ival) == 0 && ival == 99,
+                "parse_integer rejects below-min integer without mutating output");
+    TEST_ASSERT(parse_integer("height", "201", 1, 200, &ival) == 0 && ival == 99,
+                "parse_integer rejects above-max integer without mutating output");
+    TEST_ASSERT(parse_integer("height", "12abc", 1, 200, &ival) == 0,
+                "parse_integer rejects trailing characters");
+    TEST_ASSERT(parse_integer("height", "", 1, 200, &ival) == 0,
+                "parse_integer rejects empty string");
+    TEST_ASSERT(parse_integer("height", "nan", 1, 200, &ival) == 0,
+                "parse_integer rejects nan");
+    TEST_ASSERT(parse_integer("height", "inf", 1, 200, &ival) == 0,
+                "parse_integer rejects inf");
+
+    // 8. printable_utf8_len
+    TEST_ASSERT(printable_utf8_len("A") == 1, "printable_utf8_len accepts ASCII");
+    TEST_ASSERT(printable_utf8_len("\xC3\xA9") == 2, "printable_utf8_len accepts 2-byte UTF-8");
+    TEST_ASSERT(printable_utf8_len("\xE2\x96\x88") == 3, "printable_utf8_len accepts 3-byte UTF-8");
+    TEST_ASSERT(printable_utf8_len("\xF0\x9F\x98\x80") == 4, "printable_utf8_len accepts 4-byte UTF-8");
+    TEST_ASSERT(printable_utf8_len("\x07") == 0, "printable_utf8_len rejects <0x20 control char");
+    TEST_ASSERT(printable_utf8_len("\x7F") == 0, "printable_utf8_len rejects DEL 0x7f");
+    TEST_ASSERT(printable_utf8_len("\xC2\x80") == 0, "printable_utf8_len rejects C1 U+0080");
+    TEST_ASSERT(printable_utf8_len("\xC2\x9F") == 0, "printable_utf8_len rejects C1 U+009F");
+    TEST_ASSERT(printable_utf8_len("\xC0\xAF") == 0, "printable_utf8_len rejects overlong 2-byte");
+    TEST_ASSERT(printable_utf8_len("\xED\xA0\x80") == 0, "printable_utf8_len rejects UTF-16 surrogate");
+    TEST_ASSERT(printable_utf8_len("\xF0\x9F") == 0, "printable_utf8_len rejects truncated UTF-8");
+
+    // 9. sanitize_text
+    char san[256] = "\xC3\xA9\xE2\x96\x88\033[31mred\033[0m\033]52;c;YXVkaXQ=\x07\033Pdcs\033\\\xC2\x9D\r\xF0\x9F";
+    sanitize_text(san);
+    TEST_ASSERT(strstr(san, "\xC3\xA9\xE2\x96\x88\033[31mred\033[0m") != NULL &&
+                strstr(san, "\033]") == NULL &&
+                strstr(san, "\033P") == NULL &&
+                strchr(san, '\x07') == NULL &&
+                strchr(san, '\r') == NULL &&
+                strstr(san, "\xC2\x9D") == NULL &&
+                strstr(san, "\xF0\x9F") == NULL,
+                "sanitize_text preserves UTF-8 & SGR while stripping OSC, DCS, C1, CR, malformed UTF-8");
+
+    // 10. append_escape_digit
+    int esc_n = 0;
+    esc_n = append_escape_digit(esc_n, '3');
+    esc_n = append_escape_digit(esc_n, '8');
+    TEST_ASSERT(esc_n == 38, "append_escape_digit accumulates normal digits");
+    int sat = INT_MAX;
+    sat = append_escape_digit(sat, '9');
+    TEST_ASSERT(sat == INT_MAX, "append_escape_digit saturates at INT_MAX");
+    int near_max = INT_MAX / 10;
+    TEST_ASSERT(append_escape_digit(near_max, '9') == INT_MAX,
+                "append_escape_digit saturates when multiplying would overflow");
 }
 
 // -------------------------------------------------------------
@@ -144,6 +218,15 @@ static void test_renderer_math_and_pipeline(void) {
     TEST_ASSERT(strcmp(shading_chars[1], "#") == 0, "Ramp char 1 is '#'");
 
     TEST_ASSERT(select_shading("unknown", NULL) == 0, "Rejects unknown shading mode");
+
+    // parse_shading strips control/invalid UTF-8 and falls back to "."
+    parse_shading("\033\x07\xC2\x9D\xC0\xAF\xC3\xA9\xE2\x96\x88");
+    TEST_ASSERT(shading_count == 2, "parse_shading strips control chars & invalid UTF-8");
+    TEST_ASSERT(strcmp(shading_chars[0], "\xC3\xA9") == 0, "parse_shading keeps valid 2-byte UTF-8");
+    TEST_ASSERT(strcmp(shading_chars[1], "\xE2\x96\x88") == 0, "parse_shading keeps valid 3-byte UTF-8");
+    parse_shading("\x01\x07\x7F\xC0\xAF");
+    TEST_ASSERT(shading_count == 1 && strcmp(shading_chars[0], ".") == 0,
+                "parse_shading falls back to '.' when no printable characters remain");
 
     // 3. char_weight_utf8
     TEST_ASSERT(char_weight_utf8("M") == 1.0f, "'M' has maximum ASCII weight 1.0");
@@ -261,6 +344,79 @@ static void test_renderer_math_and_pipeline(void) {
     TEST_ASSERT(colorbuf[center_y][center_x] == 32, "Depth sorting selected closer point (color 32)");
     TEST_ASSERT(lumbuf[center_y][center_x] >= 0.08f && lumbuf[center_y][center_x] <= 1.0f,
                 "Luminance calculated within valid [0.08, 1.0] range");
+
+    // 7. solid_edges and minimal logos in renderer_build_points
+    char flat_cells[MAX_LOGO_ROWS][MAX_LOGO_COLS][5];
+    int flat_colors[MAX_LOGO_ROWS][MAX_LOGO_COLS];
+    int flat_counts[MAX_LOGO_ROWS];
+    memset(flat_cells, 0, sizeof(flat_cells));
+    memset(flat_colors, 0, sizeof(flat_colors));
+    for (int r = 0; r < 5; r++) {
+        flat_counts[r] = 5;
+        for (int c = 0; c < 5; c++) {
+            memcpy(flat_cells[r][c], "@", 2);
+        }
+    }
+    renderer_logo_t flat_logo = {
+        .rows = 5,
+        .cols = 5,
+        .has_ansi = 0,
+        .cell_counts = flat_counts,
+        .cells = (const char (*)[MAX_LOGO_COLS][5])flat_cells,
+        .cell_color = (const int (*)[MAX_LOGO_COLS])flat_colors
+    };
+    float flat_depth = 1.0f;
+    renderer_config_t flat_cfg = {
+        .size_scale = 1.0f,
+        .config_depth = &flat_depth,
+        .depth_user_set = 1,
+        .solid_edges = 0
+    };
+    renderer_build_points(&flat_logo, &flat_cfg);
+    int hollow_count = POINT_COUNT;
+    flat_cfg.solid_edges = 1;
+    renderer_build_points(&flat_logo, &flat_cfg);
+    int solid_count = POINT_COUNT;
+    TEST_ASSERT(hollow_count > 0 && solid_count > hollow_count,
+                "solid_edges=1 generates strictly more points than solid_edges=0 on flat 5x5 logo");
+
+    const int min_shapes[3][2] = {{1, 1}, {1, 3}, {3, 1}};
+    for (int s = 0; s < 3; s++) {
+        int mr = min_shapes[s][0], mc = min_shapes[s][1];
+        memset(flat_cells, 0, sizeof(flat_cells));
+        for (int r = 0; r < mr; r++) {
+            flat_counts[r] = mc;
+            for (int c = 0; c < mc; c++) {
+                memcpy(flat_cells[r][c], "@", 2);
+            }
+        }
+        renderer_logo_t min_logo = {
+            .rows = mr,
+            .cols = mc,
+            .has_ansi = 0,
+            .cell_counts = flat_counts,
+            .cells = (const char (*)[MAX_LOGO_COLS][5])flat_cells,
+            .cell_color = (const int (*)[MAX_LOGO_COLS])flat_colors
+        };
+        float min_depth = 1.0f;
+        renderer_config_t min_cfg = {
+            .size_scale = 1.0f,
+            .config_depth = &min_depth,
+            .depth_user_set = 1,
+            .solid_edges = 0
+        };
+        renderer_build_points(&min_logo, &min_cfg);
+        TEST_ASSERT(POINT_COUNT > 0, "Minimal logo generates POINT_COUNT > 0 without OOB");
+        int finite_ok = 1;
+        for (int i = 0; i < POINT_COUNT; i++) {
+            if (!isfinite(PX[i]) || !isfinite(PY[i]) || !isfinite(PZ[i]) ||
+                !isfinite(NX[i]) || !isfinite(NY[i]) || !isfinite(NZ[i])) {
+                finite_ok = 0;
+                break;
+            }
+        }
+        TEST_ASSERT(finite_ok == 1, "Minimal logo points and normals are all finite");
+    }
 }
 
 // -------------------------------------------------------------

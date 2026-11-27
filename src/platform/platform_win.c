@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <stdatomic.h>
 
 #include "src/platform/platform.h"
@@ -397,6 +398,11 @@ int platform_is_interrupted(void) {
 
 /* --- SGR Mouse Escape Sequence Parser --- */
 
+static int append_escape_digit(int number, char digit) {
+  int value = digit - '0';
+  return number > (INT_MAX - value) / 10 ? INT_MAX : number * 10 + value;
+}
+
 platform_input_event_t platform_parse_input_chunk(const char *buf, size_t len,
                                                   platform_mouse_event_t *mouse_event,
                                                   size_t *consumed) {
@@ -419,19 +425,19 @@ platform_input_event_t platform_parse_input_chunk(const char *buf, size_t len,
     int btn = 0, mx = 0, my = 0;
 
     while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      btn = btn * 10 + (buf[j++] - '0');
+      btn = append_escape_digit(btn, buf[j++]);
     }
     if (j >= len) return INPUT_NONE;
     if (buf[j] == ';') j++;
 
     while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      mx = mx * 10 + (buf[j++] - '0');
+      mx = append_escape_digit(mx, buf[j++]);
     }
     if (j >= len) return INPUT_NONE;
     if (buf[j] == ';') j++;
 
     while (j < len && buf[j] >= '0' && buf[j] <= '9') {
-      my = my * 10 + (buf[j++] - '0');
+      my = append_escape_digit(my, buf[j++]);
     }
     if (j >= len) return INPUT_NONE;
 
@@ -2205,11 +2211,20 @@ void platform_gather_disk(const char *path, char *out, size_t outsz) {
   char fs[64] = {0};
   utf16_to_utf8(wfs, fs, sizeof(fs));
 
-  double total_gib = (double)total_bytes.QuadPart / (1024.0 * 1024.0 * 1024.0);
-  double free_gib = (double)free_bytes.QuadPart / (1024.0 * 1024.0 * 1024.0);
-  double used_gib = total_gib - free_gib;
-  int pct = (int)(used_gib * 100.0 / total_gib);
+  double total_b = (double)total_bytes.QuadPart;
+  double free_b = (double)free_bytes.QuadPart;
+  double used_b = total_b - free_b;
+  int pct = total_b > 0.0 ? (int)(used_b * 100.0 / total_b) : 0;
   const char *color = pct >= 80 ? "31" : pct >= 50 ? "93" : "32";
+
+  double divisor = 1024.0 * 1024.0 * 1024.0;
+  const char *unit = "GiB";
+  if (total_b >= 1024.0 * 1024.0 * 1024.0 * 1024.0) {
+    divisor *= 1024.0;
+    unit = "TiB";
+  }
+  double total_val = total_b / divisor;
+  double used_val = used_b / divisor;
 
   char drive_u8[64] = {0};
   utf16_to_utf8(wdrive, drive_u8, sizeof(drive_u8));
@@ -2219,10 +2234,11 @@ void platform_gather_disk(const char *path, char *out, size_t outsz) {
   }
 
   if (fs[0] != '\0') {
-    snprintf(out, outsz, "%.2f GiB / %.2f GiB (\033[%sm%d%%\033[0m) - %s",
-             used_gib, total_gib, color, pct, fs);
+    snprintf(out, outsz, "%.2f %s / %.2f %s (\033[%sm%d%%\033[0m) - %s",
+             used_val, unit, total_val, unit, color, pct, fs);
   } else {
-    snprintf(out, outsz, "%.2f GiB / %.2f GiB (\033[%sm%d%%\033[0m)", used_gib, total_gib, color, pct);
+    snprintf(out, outsz, "%.2f %s / %.2f %s (\033[%sm%d%%\033[0m)",
+             used_val, unit, total_val, unit, color, pct);
   }
 }
 

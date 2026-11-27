@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <assert.h>
 #include <time.h>
 
@@ -213,6 +214,19 @@ static void test_mouse_parsing(void) {
     ev = platform_parse_input_chunk("\033[A", 3, &mev, &consumed);
     TEST_ASSERT(ev == INPUT_NONE, "Other escape sequences do not produce mouse events");
     TEST_ASSERT(consumed == 3, "Other escape sequence is skipped");
+
+    /* Huge SGR mouse digit sequence saturates cleanly without signed overflow */
+    const char *huge_sgr = "\033[<99999999999999999;99999999999999999;99999999999999999M";
+    ev = platform_parse_input_chunk(huge_sgr, strlen(huge_sgr), &mev, &consumed);
+    TEST_ASSERT(ev == INPUT_NONE, "Huge SGR mouse sequence returns INPUT_NONE");
+    TEST_ASSERT(consumed == strlen(huge_sgr), "Huge SGR mouse sequence consumed cleanly");
+
+    const char *huge_coords = "\033[<0;99999999999999999;99999999999999999M";
+    ev = platform_parse_input_chunk(huge_coords, strlen(huge_coords), &mev, &consumed);
+    TEST_ASSERT(ev == INPUT_NONE, "Mouse down with huge coords returns INPUT_NONE");
+    TEST_ASSERT(mev.x == INT_MAX && mev.y == INT_MAX,
+                "Huge SGR mouse coordinates saturate to INT_MAX without signed overflow");
+    platform_reset_input_state_for_test();
 }
 
 /* -------------------------------------------------------------
